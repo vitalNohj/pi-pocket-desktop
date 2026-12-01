@@ -160,7 +160,7 @@ enables sharing, anyone who can prompt a shared session can run commands here.
 
 The server must support runners. They are proposed for Pi Pocket in
 [TannerMidd/pi-pocket#312](https://github.com/TannerMidd/pi-pocket/pull/312); until that is merged, use
-[vitalNohj/pi-pocket](https://github.com/vitalNohj/pi-pocket/tree/live-0.28) `live-0.28`. The app installs that build
+[vitalNohj/pi-pocket](https://github.com/vitalNohj/pi-pocket/tree/live) `live`. The app installs that build
 for **This computer**. Everything about the runner: [docs/runner.md](docs/runner.md).
 
 ## Tray, badge, and notifications

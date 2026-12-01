@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 import { defaultSettings } from "../main/core/settings";
-import { setUpLocalServer } from "../main/local-server/local-server";
+import { FORK_PACKAGE, setUpLocalServer } from "../main/local-server/local-server";
 import type { ConfigState, LocalState, LocalUpdate } from "../shared/types";
 
 /** A runtime the app installed, as far as the app looks: a Node.js, Pi Pocket's launcher, and (or not) its runner. */
@@ -106,12 +106,16 @@ test("opening Settings looks for a newer Pi Pocket on a computer that uses anoth
     }
 });
 
-test("a newer commit of the branch is an update, also under the same version number", async () => {
-    const { local, seen, done } = computer("bbb");
+test("an install from live-0.28 finds an update on live even under the same version number", async () => {
+    const { local, asked, seen, done } = computer("bbb");
 
     try {
         await local.lookForUpdates();
 
+        assert.deepEqual(asked.slice(0, 2), [
+            "https://api.github.com/repos/vitalNohj/pi-pocket/commits/live",
+            "https://raw.githubusercontent.com/vitalNohj/pi-pocket/bbb/package.json",
+        ]);
         const building = seen.find((update) => update.status === "building");
 
         assert.equal(building?.pocket, "0.28.0");
@@ -124,6 +128,10 @@ test("a newer commit of the branch is an update, also under the same version num
     } finally {
         done();
     }
+});
+
+test("the runner install spec for another computer follows live", () => {
+    assert.equal(FORK_PACKAGE, "https://codeload.github.com/vitalNohj/pi-pocket/tar.gz/live");
 });
 
 test("with the checks turned off, only Check now looks", async () => {

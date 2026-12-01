@@ -6,7 +6,7 @@ stay on the server. This computer connects out to the server, so no SSH or open 
 The app has the same runner as `pi-pocket runner` built in, and links the same way: the server cannot tell them apart.
 Its card is **Runner** in the Desktop Settings sidebar, or the Runner tile on Home. Pi Pocket's own guide to runners,
 for the server side and for computers without this app, is
-[docs/runners.md](https://github.com/vitalNohj/pi-pocket/blob/live-0.28/docs/runners.md).
+[docs/runners.md](https://github.com/vitalNohj/pi-pocket/blob/live/docs/runners.md).
 
 > [!WARNING]
 > A linked computer trusts its server fully. Sessions started on it run commands and change files as your user on that
@@ -49,7 +49,7 @@ this computer. In Pi Pocket, open **Menu → Runners** and find this computer's 
   Whoever is in charge is never asked on their own computer.
 
 The app has no authenticator of its own, no list of allowed folders, and no question before a session starts. Pi
-Pocket's guide has every rule: [Who may use a computer](https://github.com/vitalNohj/pi-pocket/blob/live-0.28/docs/runners.md#who-may-use-a-computer).
+Pocket's guide has every rule: [Who may use a computer](https://github.com/vitalNohj/pi-pocket/blob/live/docs/runners.md#who-may-use-a-computer).
 
 ## Plain HTTP
 
@@ -101,5 +101,5 @@ says why. Choose **Check now** under **Settings → Updates**, wait for "is up t
 
 Runners are not in a Pi Pocket release yet: they are proposed upstream in
 [TannerMidd/pi-pocket#312](https://github.com/TannerMidd/pi-pocket/pull/312). Until it is merged, the server must run
-[vitalNohj/pi-pocket](https://github.com/vitalNohj/pi-pocket/tree/live-0.28) `live-0.28`. This is the build the app
+[vitalNohj/pi-pocket](https://github.com/vitalNohj/pi-pocket/tree/live) `live`. This is the build the app
 installs for **This computer**, so a Pi Pocket the app runs supports runners.
