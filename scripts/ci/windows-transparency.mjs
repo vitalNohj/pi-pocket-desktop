@@ -79,7 +79,13 @@ if (command === "state") {
     console.log(JSON.stringify(await state()));
 } else if (command === "scroll") {
     await state();
-    await evaluate(`(() => { document.getElementById('sec-appearance').scrollIntoView({ block: 'start' }); return true; })()`);
+    // The Appearance page, the way a person opens it: its item in the side bar.
+    await evaluate(`(async () => {
+        document.querySelector('.nav-item[data-go="appearance"]').click();
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        document.getElementById('sec-appearance').scrollIntoView({ block: 'start' });
+        return true;
+    })()`);
     console.log("Showed the Appearance card.");
 } else if (command === "toggle") {
     const count = Number(arg);
@@ -87,16 +93,18 @@ if (command === "state") {
     for (let i = 0; i < count; i++) {
         expected = !expected;
         await evaluate(`(() => { document.querySelector('[data-key="appearance.translucent"]').click(); return true; })()`);
-        // Saved (the page waits 300 ms for more changes), then applied to the page.
+        // Saved (the page waits 300 ms for more changes), then applied to the page. In a window made solid, on
+        // waits for a restart: the page stays solid and shows the restart row.
         const end = Date.now() + 10000;
         for (;;) {
             const now = await state();
-            if (now.setting === expected && now.live === (expected ? "on" : "off")) break;
+            const applied = expected && now.support.kind === "restart" ? now.live === "off" && now.restartRow : now.live === (expected ? "on" : "off");
+            if (now.setting === expected && applied) break;
             if (Date.now() > end) throw new Error(`Toggle ${i + 1} did not apply: ${JSON.stringify(now)}`);
             await wait(100);
         }
     }
-    console.log(`Toggled Transparency ${count} times; it is ${expected ? "on" : "off"}.`);
+    console.log(`Toggled Transparency ${count} times; the setting is ${expected ? "on" : "off"}.`);
 } else {
     throw new Error(`Unknown command ${command}`);
 }
