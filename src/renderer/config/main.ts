@@ -1164,16 +1164,23 @@ function collect(): Settings {
 
 let saveTimer: number | undefined;
 
+/** What an input holds: a checkbox's value is always "on", so its state is whether it is checked. */
+function chosen(input: (typeof settingInputs)[number]): string {
+  return input instanceof HTMLInputElement && input.type === "checkbox"
+    ? String(input.checked)
+    : input.value;
+}
+
 function scheduleSave(): void {
   window.clearTimeout(saveTimer);
   saveTimer = window.setTimeout(() => {
     void (async () => {
-      const sent = new Map(settingInputs.map((input) => [input, input.value]));
+      const sent = new Map(settingInputs.map((input) => [input, chosen(input)]));
       const next = await gui.save(collect());
 
       // Saved now, unless changed again while this save was on its way.
       for (const input of settingInputs) {
-        if (sent.get(input) === input.value) {
+        if (sent.get(input) === chosen(input)) {
           delete input.dataset.pending;
         }
       }
@@ -1267,8 +1274,12 @@ function showOpacity(value: number): void {
   document.documentElement.style.setProperty("--opacity", `${String(value)}%`);
 }
 
+// Changed and not saved yet: a state that comes in meanwhile must not put back the old value.
 for (const input of settingInputs) {
-  input.addEventListener("change", scheduleSave);
+  input.addEventListener("change", () => {
+    input.dataset.pending = "true";
+    scheduleSave();
+  });
 }
 
 // The opacity follows the slider as it moves; the save waits for the slider to settle.
