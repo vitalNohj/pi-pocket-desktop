@@ -28,11 +28,11 @@ import {
 
 const REGISTRY = "https://registry.npmjs.org/pi-pocket/latest";
 /**
- * Where Pi Pocket comes from. For now the fork's branch, which has the app bridge; npm's official release later,
+ * Where Pi Pocket comes from. For now the fork's `live` branch, which has the app bridge; npm's official release later,
  * once it has the app bridge (set this to "npm": that path is kept as it is).
  */
 const SOURCE: "fork" | "npm" = "fork";
-const FORK = { repo: "vitalNohj/pi-pocket", branch: "live-0.28" };
+const FORK = { repo: "vitalNohj/pi-pocket", branch: "live" };
 /** The fork's branch as an npm install spec, for another computer's runner. */
 export const FORK_PACKAGE = `https://codeload.github.com/${FORK.repo}/tar.gz/${FORK.branch}`;
 const NODE_INDEX = "https://nodejs.org/dist/index.json";

@@ -11,8 +11,8 @@ was answered. Pi Pocket documents it in [docs/embedders.md](https://github.com/T
   sessions, the badge, notifications, approve from a notification, and opening what a notification or the tray points
   to. They also make room for the window's buttons (the notch around them on Windows and Linux).
 - **New session from anywhere** (⌘N / Ctrl+N, the dock and tray menus, `pi-pocket://new`) uses the bridge's
-  `newSession` event, which is not in a release yet: it is on the `live-0.28` branch of
-  [vitalNohj/pi-pocket](https://github.com/vitalNohj/pi-pocket/tree/live-0.28), which the app installs for **This
+  `newSession` event, which is not in a release yet: it is on the `live` branch of
+  [vitalNohj/pi-pocket](https://github.com/vitalNohj/pi-pocket/tree/live), which the app installs for **This
   computer**. A Pi Pocket whose page does not handle it (it does not name `newSession` as it subscribes) gets the window
   shown, without the New session sheet.
 - **An older Pi Pocket**, from before the app bridge, still works in the app, without the tray pins, the badge, and

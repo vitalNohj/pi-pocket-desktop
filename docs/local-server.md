@@ -6,7 +6,7 @@ app runs. The same install also gives the app its [runner](runner.md).
 
 ## Which Pi Pocket
 
-The app installs the `live-0.28` branch of [vitalNohj/pi-pocket](https://github.com/vitalNohj/pi-pocket/tree/live-0.28)
+The app installs the `live` branch of [vitalNohj/pi-pocket](https://github.com/vitalNohj/pi-pocket/tree/live)
 (`SOURCE` and `FORK` in `src/main/local-server/local-server.ts`), not the npm release. That branch is Pi Pocket 0.28
 with runners ([TannerMidd/pi-pocket#312](https://github.com/TannerMidd/pi-pocket/pull/312), not merged yet) and the
 app bridge's newer parts, such as the New session event. Once a Pi Pocket release has them, `SOURCE` goes back to
