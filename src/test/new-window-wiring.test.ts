@@ -80,7 +80,7 @@ function app() {
                 case "../connection/connect": return { openServerWindow() {}, wireServerKeys: (contents: Contents) => { contents.wired = true; } };
                 case "../core/security": return { guardContents: (contents: Contents) => { contents.guarded = true; } };
                 case "../core/paths": return { ASSETS: "/assets" };
-                case "./appearance": return { windowOptions: (_platform: string, options: { translucent: boolean }) => ({ transparent: options.translucent }), setUpAppearance: () => ({ apply() {}, pageLoaded() {} }) };
+                case "./appearance": return { windowOptions: (_platform: string, options: { translucent: boolean }) => ({ transparent: options.translucent }), translucentWhenMade: (platform: string) => platform === "linux", setUpAppearance: () => ({ apply() {}, pageLoaded() {} }) };
                 case "./other-windows": return {
                     addOtherWindow: (other: typeof others[number]) => others.push(other),
                     otherWindows: () => others,

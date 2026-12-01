@@ -47,7 +47,7 @@ Everything Pi Pocket does in a browser works the same here. The app adds what a 
 **The app itself**
 
 - **Seamless window.** No title bar: Pi Pocket runs to the top edge, and the window's buttons sit over it.
-- **See-through background**, blurred by the system, as much as you choose.
+- **Transparency**: a see-through background, blurred by the system, as much as you choose.
 - **Follows your theme:** the settings screen, the window, the right-click menu, and the tray's π.
 - **Global shortcut** to show or hide the window, and **Back and Forward** with the mouse, keys, or swipes.
 - **Launch at login**, optionally hidden in the tray, and **updates** that install themselves (downloaded for you on macOS).
@@ -181,9 +181,9 @@ Windows and Linux the panel under the buttons is notched around them.
 
 <img src="docs/images/windows.png" alt="Pi Pocket on Windows 11: minimize, maximize, and close at the top right, with the conversation's border notched around them" width="100%" />
 
-Turn on **See-through background** in **Desktop Settings → Appearance** and the desktop shows through Pi Pocket's
-background, blurred: vibrancy on macOS, Acrylic or Mica on Windows 11, your compositor's blur on Linux. Menus, sheets,
-and cards stay solid.
+Turn on **Transparency** in **Desktop Settings → Appearance** and the desktop shows through Pi Pocket's background,
+blurred: vibrancy on macOS, Acrylic or Mica on Windows 11, the Windows blur on Windows 10, your compositor's blur on
+Linux. Menus, sheets, and cards stay solid.
 
 <img src="docs/images/see-through.png" alt="The desktop's colors showing through Pi Pocket's background, blurred" width="100%" />
 
@@ -220,7 +220,7 @@ shows how to install it there. It is experimental and can still change. Details:
 - [Pi Pocket on this computer](docs/local-server.md): what is downloaded, how it runs, and how it is kept current.
 - [Desktop Settings, updates, and troubleshooting](docs/settings.md): every section, the settings file, updates on each
   system, page-hang recovery, and the diagnostics log.
-- [The window](docs/window.md): the title bar on each system, the see-through background, links, spell check, and downloads.
+- [The window](docs/window.md): the title bar on each system, transparency, links, spell check, and downloads.
 - [Dictation](docs/dictation.md): speech models, the dictation key, and Dictate anywhere.
 - [Billion context](docs/billion-context.md): install, updates, and migration.
 - [How the app talks to Pi Pocket](docs/bridge.md): the app bridge, and which Pi Pocket has it.

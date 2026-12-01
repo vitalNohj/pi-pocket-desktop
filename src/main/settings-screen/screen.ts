@@ -7,6 +7,7 @@ import { canReturn, localChoiceStatus, remoteChoiceStatus, shownReason, sideOf }
 import { defaultSettings } from "../core/settings";
 import { currentOrigin } from "../connection/address";
 import { show } from "../window/views";
+import { windowsPath } from "../window/appearance";
 import { state as appState } from "../app/state";
 import { comboLabel, comboOf } from "../dictation/key-combo";
 
@@ -42,6 +43,8 @@ export function configState(): ConfigState {
         recovery: state.showing === "server" && state.unverified,
         trayAvailable: state.trayAvailable,
         translucency: state.appearance?.support() ?? { kind: "unsupported", message: "" },
+        ...(process.platform === "win32" ? { windowsPath: windowsPath(process.getSystemVersion()) } : {}),
+        ...(state.translucencyStopped === undefined || state.settings.appearance.translucent ? {} : { translucencyStopped: state.translucencyStopped }),
         translucentAtStart: state.translucentAtStart,
         titleBarAtStart: state.titleBarAtStart,
         theme: state.theme,
