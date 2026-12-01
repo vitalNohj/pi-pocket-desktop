@@ -2,6 +2,7 @@
 import type { BaseWindow, Tray, WebContentsView } from "electron";
 import type { ConfigReason, ProbeResult, Settings, SettingsProblem, Side, ThemeColors, TitleBarStyle } from "../../shared/types";
 import type { setUpAppearance } from "../window/appearance";
+import type { BlurGuard } from "../window/blur-guard";
 import type { setUpTitleBar } from "../window/titlebar";
 import type { setUpDesktop } from "../bridge/desktop";
 import type { setUpDictation } from "../dictation/dictation";
@@ -61,8 +62,12 @@ export interface Gui {
     updates: ReturnType<typeof setUpUpdates> | undefined;
     /** The see-through window (src/main/window/appearance.ts). */
     appearance: ReturnType<typeof setUpAppearance> | undefined;
-    /** Linux: the window was made see-through at start; turning that on needs a new window. */
+    /** Linux and Windows 10: the window was made see-through at start; turning that on needs a new window. */
     translucentAtStart: boolean;
+    /** Windows 10: why this start turned transparency off (the last one went down just after it turned on). */
+    translucencyStopped: string | undefined;
+    /** Windows 10: the guard against a start that crashes with the blur (src/main/window/blur-guard.ts). */
+    blurGuard: BlurGuard | undefined;
     /** The title bar (src/main/window/titlebar.ts), as the window was made: a change takes a restart. */
     titleBar: ReturnType<typeof setUpTitleBar> | undefined;
     titleBarAtStart: TitleBarStyle;

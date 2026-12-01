@@ -76,17 +76,21 @@ reloads when the main window finds the server again. Switching to another server
 **Another server**, closes extra windows from the previous server. If this computer's server stops and will not
 restart by itself, its extra windows close too.
 
-## See-through background
+## Transparency
 
-Turn on **See-through background** in **Desktop Settings → Appearance**, and set the **Opacity** from 0% to 100%. Menus,
-sheets, and cards stay solid, so text stays readable.
+Turn on **Transparency** in **Desktop Settings → Appearance** for a see-through background, and set the **Opacity**
+from 0% to 100%. Menus, sheets, and cards stay solid, so text stays readable.
 
 - **macOS:** the system's blur (vibrancy). **Blur** picks its material.
-- **Windows 11 (22H2 or newer):** Acrylic or Mica. Windows 10 cannot.
+- **Windows 11 (22H2 or newer):** Acrylic or Mica.
+- **Windows 10, and Windows 11 before 22H2:** the Windows blur, with no choice of material. Turning it on takes a
+  restart (the settings screen offers one); turning it off works at once. If Windows refuses it, the setting says
+  so and the window stays solid. If the app closes within 10 seconds of turning it on, the next start turns it off
+  and says why.
 - **Linux:** turning it on takes a restart (the settings screen offers one). Your compositor does the blur: on
   Hyprland, `decoration:blur`; on KDE, the Blur effect. GNOME shows it see-through, without blur.
 
-<img src="images/win-see-through.png" alt="Pi Pocket on Windows 11 with the see-through background (Acrylic): the desktop's colors show through, blurred" width="100%" />
+<img src="images/win-see-through.png" alt="Pi Pocket on Windows 11 with Transparency on (Acrylic): the desktop's colors show through, blurred" width="100%" />
 
 On Windows 11, with Acrylic.
 

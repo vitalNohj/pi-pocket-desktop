@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { app, BaseWindow, clipboard, globalShortcut, nativeTheme, net, session, WebContentsView } from "electron";
 import { CONFIG_URL, serveAppPages } from "../settings-screen/config-protocol";
 import { eventCovered, PAGE_CLICK_WAIT_MS, pageClickInfo, readPageClick } from "../window/themed-menu";
-import { setUpAppearance, windowOptions } from "../window/appearance";
+import { BLUR_CRASHED, setUpAppearance, translucentWhenMade, windowOptions, windowsPath } from "../window/appearance";
+import { blurGuard } from "../window/blur-guard";
 import { parseAppsUseLightTheme, setUpTitleBar, titleBarOptions } from "../window/titlebar";
 import { keepSystemMenuOffRightClicks } from "../window/system-menu";
 import { loadTheme, sameTheme, saveTheme } from "../window/theme";
@@ -58,8 +59,22 @@ export async function start(): Promise<void> {
     const loaded = loadSettings(configPath);
     const statePath = join(app.getPath("userData"), "window-state.json");
     const placed = loadWindowState(statePath);
-    // Linux makes a window see-through only when it is made; macOS and Windows change it at any time.
-    const translucentAtStart = process.platform === "linux" && loaded.settings.appearance.translucent;
+    const systemVersion = process.getSystemVersion();
+    // Windows 10: the last start went down just after the blur turned on. Start solid, with the setting off.
+    const guard = process.platform === "win32" && windowsPath(systemVersion) === "blur-behind"
+        ? blurGuard(join(app.getPath("userData"), "transparency-pending"))
+        : undefined;
+    let translucencyStopped: string | undefined;
+
+    if (guard?.crashedLastTime() === true && loaded.settings.appearance.translucent) {
+        loaded.settings.appearance.translucent = false;
+        saveSettings(configPath, loaded.settings);
+        translucencyStopped = BLUR_CRASHED;
+        diagnose("transparency: the last run stopped just after the blur turned on; it starts off this time");
+    }
+
+    // Linux and Windows 10 make a window see-through only when it is made; macOS and Windows 11 change it at any time.
+    const translucentAtStart = translucentWhenMade(process.platform, systemVersion) && loaded.settings.appearance.translucent;
     const themePath = join(app.getPath("userData"), "theme.json");
     const theme = loadTheme(themePath);
     const solid = theme.colors.bg;
@@ -74,8 +89,8 @@ export async function start(): Promise<void> {
         minHeight: 480,
         show: false,
         backgroundColor: solid,
-        // macOS: made with vibrancy so that see-through works later; Linux: see-through only when made so.
-        ...windowOptions(process.platform, loaded.settings.appearance),
+        // macOS: made with vibrancy so that see-through works later; Linux and Windows 10: see-through only when made so.
+        ...windowOptions(process.platform, loaded.settings.appearance, systemVersion),
         icon: join(ASSETS, "icon-512.png"),
         autoHideMenuBar: !loaded.settings.window.showMenuBar,
         ...titleBarOptions(process.platform, titleBarAtStart, theme),
@@ -145,6 +160,8 @@ export async function start(): Promise<void> {
         updates: undefined,
         appearance: undefined,
         translucentAtStart,
+        translucencyStopped,
+        blurGuard: guard,
         titleBar: undefined,
         titleBarAtStart,
         theme,
@@ -190,14 +207,19 @@ export async function start(): Promise<void> {
 
     appState.gui.appearance = setUpAppearance({
         platform: process.platform,
-        systemVersion: process.getSystemVersion(),
+        systemVersion,
         window,
         views: [server, config],
         server: server.webContents,
         onServerOrigin: () => originOf(server.webContents.getURL()) === currentOrigin(),
         translucentAtStart,
         solid: () => appState.gui!.theme.colors.bg,
+        ...(guard === undefined ? {} : { blurStarting: guard.starting, blurFailed: pushConfigState }),
     });
+
+    if (guard !== undefined) {
+        window.once("show", guard.shown);
+    }
 
     appState.gui.updates = setUpUpdates({
         assets: ASSETS,
@@ -525,6 +547,7 @@ export async function start(): Promise<void> {
         process.on(signal, quit);
     }
     app.on("will-quit", () => {
+        appState.gui?.blurGuard?.settled();
         diagnose("app quits");
         stopDiagnostics();
         globalShortcut.unregisterAll();

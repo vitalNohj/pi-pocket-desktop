@@ -1209,10 +1209,14 @@ function renderAppearance(next: ConfigState): void {
     '[data-key="appearance.translucent"]',
   )!;
   const note = element("translucent-note");
+  // Windows 10, and Windows 11 before 22H2: the Windows blur, without a choice of material.
+  const blurBehind = next.windowsPath === "blur-behind";
 
   for (const row of document.querySelectorAll<HTMLElement>("[data-platform]")) {
     row.hidden = row.dataset.platform !== next.platform;
   }
+
+  element("windows-material-row").hidden ||= blurBehind;
 
   if (support.kind === "unsupported") {
     note.textContent = support.message;
@@ -1220,15 +1224,21 @@ function renderAppearance(next: ConfigState): void {
   } else {
     toggle.disabled = false;
     note.textContent =
-      next.platform === "linux"
-        ? "Shows the desktop behind Pi Pocket. Enable blur in Hyprland (decoration:blur) or KDE (Blur effect). GNOME shows no blur."
-        : "Show the desktop behind Pi Pocket, with blur.";
+      next.translucencyStopped ??
+      (next.platform === "linux"
+        ? "See-through background: show the desktop behind Pi Pocket. Enable blur in Hyprland (decoration:blur) or KDE (Blur effect). GNOME shows no blur."
+        : blurBehind
+          ? "See-through background: show the desktop behind Pi Pocket, with the Windows blur."
+          : "See-through background: show the desktop behind Pi Pocket, with blur.");
   }
 
   // Linux: on takes a new window; off works now, but the window stays see-through-capable until a restart.
+  // Windows 10: on takes a new window; off works now.
   element("translucent-restart").hidden = !(
-    next.platform === "linux" &&
-    appearance.translucent !== next.translucentAtStart
+    support.kind !== "unsupported" &&
+    ((next.platform === "linux" &&
+      appearance.translucent !== next.translucentAtStart) ||
+      (blurBehind && appearance.translucent && !next.translucentAtStart))
   );
 
   const live = appearance.translucent && support.kind === "live";
@@ -1236,7 +1246,7 @@ function renderAppearance(next: ConfigState): void {
   for (const row of element("appearance-card").querySelectorAll<HTMLElement>(
     ".row",
   )) {
-    // The tray menu is its own setting: it stays usable while translucency is off.
+    // The tray menu is its own setting: it stays usable while transparency is off.
     if (
       row.contains(toggle) ||
       row.id === "translucent-restart" ||

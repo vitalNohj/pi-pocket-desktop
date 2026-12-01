@@ -7,7 +7,7 @@ import { currentOrigin, originOf } from "../connection/address";
 import { openServerWindow, wireServerKeys } from "../connection/connect";
 import { guardContents, type OriginPolicy } from "../core/security";
 import { ASSETS } from "../core/paths";
-import { setUpAppearance, windowOptions } from "./appearance";
+import { setUpAppearance, translucentWhenMade, windowOptions } from "./appearance";
 import { addOtherWindow, lastUsedWindow, mainCloseIsHeld, otherWindows, removeOtherWindow, windowFocused, type OtherWindow } from "./other-windows";
 import { contextMenuEventAt, openContextMenu } from "./page-menu";
 import { serverPreferences } from "./server-preferences";
@@ -27,6 +27,7 @@ export function newWindow(): void {
         return;
     }
 
+    const systemVersion = process.getSystemVersion();
     const source = lastUsedWindow() ?? gui.window;
     const bounds = source.getNormalBounds();
     const window = new BaseWindow({
@@ -38,9 +39,9 @@ export function newWindow(): void {
         backgroundColor: gui.theme.colors.bg,
         ...windowOptions(process.platform, {
             ...gui.settings.appearance,
-            // A Linux window must match how the main window was made, even after a pending restart setting.
-            ...(process.platform === "linux" ? { translucent: gui.translucentAtStart } : {}),
-        }),
+            // A Linux or Windows 10 window must match how the main window was made, even after a pending restart setting.
+            ...(translucentWhenMade(process.platform, systemVersion) ? { translucent: gui.translucentAtStart } : {}),
+        }, systemVersion),
         icon: join(ASSETS, "icon-512.png"),
         autoHideMenuBar: !gui.settings.window.showMenuBar,
         ...titleBarOptions(process.platform, gui.titleBarAtStart, gui.theme),
@@ -53,7 +54,7 @@ export function newWindow(): void {
     const offset = gui.titleBar?.addWindow(window, contents) ?? (() => 0);
     const appearance = setUpAppearance({
         platform: process.platform,
-        systemVersion: process.getSystemVersion(),
+        systemVersion,
         window,
         views: [view],
         server: contents,

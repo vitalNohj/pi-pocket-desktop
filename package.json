@@ -27,7 +27,8 @@
         "artifactName": "pi-pocket-desktop-${version}-${os}-${arch}.${ext}",
         "npmRebuild": false,
         "asarUnpack": [
-            "node_modules/uiohook-napi/**/*.node"
+            "node_modules/uiohook-napi/**/*.node",
+            "node_modules/koffi/build/koffi/*/koffi.node"
         ],
         "directories": {
             "output": "release"
@@ -36,7 +37,10 @@
             "dist/**/*",
             "!dist/test/**",
             "assets/**/*",
-            "package.json"
+            "package.json",
+            "!node_modules/koffi/{src,vendor,lib,doc}/**",
+            "!node_modules/koffi/build/koffi/!(win32_x64|win32_arm64)/**",
+            "!node_modules/koffi/build/koffi/*/*.{lib,exp}"
         ],
         "publish": [
             {
@@ -62,7 +66,10 @@
             "icon": "assets/icon-512.png",
             "maintainer": "vitalNohj <vitalNohj@users.noreply.github.com>",
             "synopsis": "Desktop app for Pi Pocket",
-            "executableName": "pi-pocket-gui"
+            "executableName": "pi-pocket-gui",
+            "files": [
+                "!node_modules/koffi/**"
+            ]
         },
         "deb": {
             "packageName": "pi-pocket-gui"
@@ -90,7 +97,10 @@
             "hardenedRuntime": false,
             "extendInfo": {
                 "NSMicrophoneUsageDescription": "Pi Pocket uses the microphone for dictation in the message box."
-            }
+            },
+            "files": [
+                "!node_modules/koffi/**"
+            ]
         },
         "win": {
             "target": [

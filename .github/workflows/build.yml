@@ -126,6 +126,34 @@ jobs:
               shell: pwsh
               run: ./scripts/ci/windows-smoke.ps1 -Artifacts (Join-Path $env:RUNNER_TEMP 'installer')
 
+    # Windows Server 2022 is build 20348, before 22H2: the same Transparency path as Windows 10.
+    windows-transparency:
+        name: Windows 10 transparency test
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+        needs: build
+        runs-on: windows-2022
+        timeout-minutes: 15
+        steps:
+            - uses: actions/checkout@v4
+              with:
+                  persist-credentials: false
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: 22
+            - uses: actions/download-artifact@v4
+              with:
+                  name: pi-pocket-desktop-windows
+                  path: ${{ runner.temp }}/installer
+            - name: Install, turn Transparency on and off, move the window, and uninstall
+              shell: pwsh
+              run: ./scripts/ci/windows-transparency.ps1 -Artifacts (Join-Path $env:RUNNER_TEMP 'installer') -Out (Join-Path $env:RUNNER_TEMP 'transparency')
+            - uses: actions/upload-artifact@v4
+              if: always()
+              with:
+                  name: windows-transparency
+                  path: ${{ runner.temp }}/transparency
+                  if-no-files-found: ignore
+
     release:
         if: startsWith(github.ref, 'refs/tags/v')
         needs: build

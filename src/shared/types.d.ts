@@ -12,7 +12,7 @@ export type SameOriginLinks = "appWindow" | "browser";
 /** The blur macOS draws under a see-through window (Electron's vibrancy types). */
 export type MacMaterial = "under-window" | "sidebar" | "hud" | "fullscreen-ui";
 
-/** The blur Windows 11 draws under a see-through window. */
+/** The blur Windows 11 (22H2 and newer) draws under a see-through window. */
 export type WindowsMaterial = "acrylic" | "mica";
 
 /**
@@ -24,7 +24,7 @@ export type TrayMenuStyle = "windows" | "theme";
 /** Whether this desktop can make the window see-through now, and what it blurs with. */
 export type TranslucencySupport =
     | { kind: "live"; blur: "system" | "compositor" }
-    /** Linux: a window is see-through only when made so, so turning it on needs a restart. */
+    /** Linux and Windows 10: a window is see-through only when made so, so turning it on needs a restart. */
     | { kind: "restart" }
     | { kind: "unsupported"; message: string };
 
@@ -446,8 +446,12 @@ export interface ConfigState {
     /** The desktop has a tray. Without one, close minimizes. */
     trayAvailable: boolean;
     translucency: TranslucencySupport;
-    /** Linux: the window was made see-through at start (turning it on takes a restart; off works at once). */
+    /** Linux and Windows 10: the window was made see-through at start (turning it on takes a restart; off works at once). */
     translucentAtStart: boolean;
+    /** Windows 10: why this start turned transparency off, while it stays off. */
+    translucencyStopped?: string;
+    /** Windows: how the window turns see-through (src/main/window/appearance.ts). */
+    windowsPath?: "material" | "blur-behind" | "none";
     /** The title bar the window was made with: a change takes a restart. */
     titleBarAtStart: TitleBarStyle;
     /** Pi Pocket's colors, the last the server's page showed (or the default before any). */
