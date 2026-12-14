@@ -97,6 +97,11 @@ async function page(probe: (input: string) => Promise<ProbeResult>, initial: Par
         anywhere: { status: "off", copyOnly: false },
         dictationKeyLabel: "Right Ctrl",
         billionContext: { server: "absent", foreign: false, updateAvailable: false, folder: "/home/test/.pi-pocket/extensions", page: "https://github.com/x/y", command: "cd" },
+        voiceCall: {
+            server: "remote", present: "none", updateAvailable: false, folder: "/home/test/.pi-pocket/extensions",
+            page: "https://github.com/vitalNohj/pi-pocket-voice-call/tree/abc", command: "(set -e; cd ~/.pi-pocket/extensions)",
+            pin: { repo: "vitalNohj/pi-pocket-voice-call", commit: "daf73d4d2290a9c86c164eaf84ea725aca83695f", version: "0.1.0", minPocket: "0.34.0", files: 9, bytes: 102775 },
+        },
         runner: { status: "unlinked", enabled: true, available: false, log: [] },
         ...initial,
     };
@@ -107,7 +112,9 @@ async function page(probe: (input: string) => Promise<ProbeResult>, initial: Par
     const views: string[] = [];
     const copies: string[] = [];
     let recentClears = 0;
+    const voiceCalls: string[] = [];
     const gui = {
+        voiceCall: async (action: string) => { voiceCalls.push(action); },
         clearRecentDictations: async () => {
             recentClears++;
             state = { ...state, dictation: { ...state.dictation, recent: [] } };
@@ -157,7 +164,7 @@ async function page(probe: (input: string) => Promise<ProbeResult>, initial: Par
     await flush();
 
     return {
-        element, gui: gui as Record<string, unknown>, connections, views, copies, timers, selection, recentClears: () => recentClears, trackFocus: () => { trackFocus = true; }, settingsOpened: () => settingsOpened, focused: () => focused,
+        element, gui: gui as Record<string, unknown>, voiceCalls, connections, views, copies, timers, selection, recentClears: () => recentClears, trackFocus: () => { trackFocus = true; }, settingsOpened: () => settingsOpened, focused: () => focused,
         focus: async (section: string) => { focus(section); await flush(); },
         push: async (patch: Partial<ConfigState>, drop: (keyof ConfigState)[] = []) => {
             state = { ...state, ...patch };
@@ -585,4 +592,66 @@ test("a dictation key chosen with a button stays while other state arrives befor
     // Any state that arrives (a model download's progress, an update check) re-renders the settings while the save waits.
     await screen.push({ update: { method: "source", status: "checking" } });
     assert.equal(screen.element("dictation-key").value, "off");
+});
+
+test("Voice Call: on another server, the card shows only the source instructions and the pinned command", async () => {
+    const screen = await page(async () => found);
+
+    assert.equal(screen.element("vc-local").hidden, true);
+    assert.equal(screen.element("vc-remote").hidden, false);
+    assert.equal(screen.element("vc-command").textContent, "(set -e; cd ~/.pi-pocket/extensions)");
+    assert.equal(screen.element("vc-min").textContent, "0.34.0");
+});
+
+test("Voice Call: on this computer, Download shows while nothing is there, and sends only its action", async () => {
+    const screen = await page(async () => found);
+    const base = (await (screen.gui.state as () => Promise<import("../shared/types").ConfigState>)()).voiceCall;
+
+    await screen.push({ voiceCall: { ...base, server: "running" } });
+    assert.equal(screen.element("vc-local").hidden, false);
+    assert.equal(screen.element("vc-remote").hidden, true);
+    assert.equal(screen.element("vc-status").textContent, "Not installed");
+    assert.equal(screen.element("vc-install").hidden, false);
+    assert.equal(screen.element("vc-install").textContent, "Download");
+    assert.equal(screen.element("vc-remove").hidden, true);
+    assert.match(screen.element("vc-pin").textContent, /vitalNohj\/pi-pocket-voice-call at daf73d4d2290 · 9 files, 101 KB, SHA-256 checked/);
+    await screen.click("vc-install");
+    await screen.click("vc-show-folder");
+    assert.deepEqual(screen.voiceCalls, ["install", "show-folder"]);
+
+    // Stopped, or too old: no Download, and the card says why.
+    await screen.push({ voiceCall: { ...base, server: "stopped" } });
+    assert.equal(screen.element("vc-install").hidden, true);
+    assert.match(screen.element("vc-detail").textContent, /Start Pi Pocket/);
+    await screen.push({ voiceCall: { ...base, server: "running", tooOld: true } });
+    assert.equal(screen.element("vc-install").hidden, true);
+    assert.match(screen.element("vc-detail").textContent, /needs Pi Pocket 0\.34\.0 or later/);
+});
+
+test("Voice Call: a downloaded copy is off with next steps; a gallery or other copy has no Download or Remove", async () => {
+    const screen = await page(async () => found);
+    const base = (await (screen.gui.state as () => Promise<import("../shared/types").ConfigState>)()).voiceCall;
+
+    await screen.push({ voiceCall: { ...base, server: "running", present: "desktop", commit: base.pin.commit, enabled: false } });
+    assert.equal(screen.element("vc-status").textContent, "Downloaded · off");
+    assert.equal(screen.element("vc-install").hidden, true);
+    assert.equal(screen.element("vc-remove").hidden, false);
+    assert.equal(screen.element("vc-next").hidden, false);
+
+    await screen.push({ voiceCall: { ...base, server: "running", present: "desktop", commit: "0".repeat(40), updateAvailable: true, enabled: true } });
+    assert.equal(screen.element("vc-install").hidden, false);
+    assert.equal(screen.element("vc-install").textContent, "Update");
+    assert.equal(screen.element("vc-next").hidden, true);
+
+    await screen.push({ voiceCall: { ...base, server: "running", present: "gallery" } });
+    assert.equal(screen.element("vc-status").textContent, "Installed from the extension gallery");
+    assert.equal(screen.element("vc-install").hidden, true);
+    assert.equal(screen.element("vc-remove").hidden, true);
+
+    await screen.push({ voiceCall: { ...base, server: "running", present: "other", taken: "voice-call.ts", edited: false, message: "The app does not replace it." } });
+    assert.equal(screen.element("vc-status").textContent, "Installed outside this app");
+    assert.match(screen.element("vc-detail").textContent, /has voice-call\.ts already/);
+    assert.equal(screen.element("vc-install").hidden, true);
+    assert.equal(screen.element("vc-remove").hidden, true);
+    assert.equal(screen.element("vc-message").hidden, false);
 });

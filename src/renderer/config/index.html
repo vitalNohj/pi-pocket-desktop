@@ -352,6 +352,34 @@
                         </div>
                     </div>
                 </details>
+                <details class="card" id="voice-call-card">
+                    <summary><h3><span class="title-row">Voice Call <span class="pill" data-state="other">Experimental</span></span><span class="card-description">Talk with Pi by voice, hands free.</span></h3></summary>
+                    <div class="rows">
+                        <p class="row-note">A phone button by the message box opens a call. You speak, and a fast talker model answers aloud. It can send your requests to Pi as your own messages, or stop Pi's run, only in the session the tab shows and only while the call is open. <a href="#" id="vc-page">Read the source</a></p>
+                        <p class="row-note"><strong>Experimental.</strong> It can still change. Download puts the same pinned package as the extension gallery in Pi Pocket, turned off. The app does not use the microphone, download speech engines, or ask for keys.</p>
+                        <p class="row-note error" id="vc-message" role="alert" hidden></p>
+                        <div id="vc-local">
+                            <p class="row-note"><strong>For Pi Pocket on this computer.</strong> Download puts Voice Call in the Pi Pocket server this app runs here. It stays off until you turn it on in Pi Pocket.</p>
+                            <div class="row"><span><strong id="vc-status">Not installed</strong><small id="vc-detail"></small></span><span class="buttons"><button type="button" class="primary" id="vc-install">Download</button><button type="button" class="secondary danger" id="vc-remove">Remove</button></span></div>
+                            <div class="row"><span><strong>Package</strong><small id="vc-pin"></small></span></div>
+                            <ol class="steps" id="vc-next" hidden>
+                                <li><span>In Pi Pocket, open <strong>Menu → Extensions</strong>, read <strong>voice-call</strong>, and turn it on if you trust it.</span></li>
+                                <li><span>Open a session and tap the phone button by the message box. Browser dictation and voices work at once. To keep audio on this device, tap <strong>Set up</strong> on an engine in the call's panel: only then does Pi Pocket download it.</span></li>
+                                <li><span>The browser asks for the microphone when a call starts. The call uses it only while it is open.</span></li>
+                            </ol>
+                            <div class="row"><span><strong>Extension folder</strong><small id="vc-folder"></small></span><button type="button" class="secondary" id="vc-show-folder">Show folder</button></div>
+                        </div>
+                        <div id="vc-remote" hidden>
+                            <p class="row-note"><strong>You are connected to a remote server.</strong> Download works only for the Pi Pocket this app runs on this computer. Install Voice Call on the remote server itself. Choose <strong>This computer</strong> above to download it here instead.</p>
+                            <ol class="steps">
+                                <li><span>The easy way: in that server's Pi Pocket, open <strong>Menu → Extensions → Find extensions</strong> and install <strong>Voice Call</strong>. The gallery has the same package.</span></li>
+                                <li><span>Or, on Linux or macOS, run this command on that server. It downloads the pinned files, checks each SHA-256, and stops if Voice Call is there already:</span><div class="command"><code id="vc-command"></code><button type="button" class="ghost small" data-copy="vc-command">Copy</button></div></li>
+                                <li><span>Change <code>~/.pi-pocket</code> if your server uses another data folder. On Windows, download the files from the source at the pinned commit. Copy <code>voice-call.ts</code> and the <code>voice-call</code> folder into its <code>extensions</code> folder.</span></li>
+                                <li><span>It needs Pi Pocket <span id="vc-min"></span> or later from vitalNohj/pi-pocket. In Pi Pocket, open <strong>Menu → Extensions</strong> and turn on <strong>voice-call</strong>.</span></li>
+                            </ol>
+                        </div>
+                    </div>
+                </details>
             </section>
 
                     <div class="foot"><span class="muted small config-location">Settings file: <code id="config-path"></code></span><button type="button" id="show-file" class="ghost small">Show file</button></div>

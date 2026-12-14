@@ -314,6 +314,43 @@ export interface BillionContextState {
 
 export type BillionContextAction = "install" | "uninstall" | "check" | "show-folder" | "open-page";
 
+/** Voice Call in this computer's Pi Pocket (src/main/voice-call/voice-call.ts). */
+export interface VoiceCallState {
+    /** Where Pi Pocket runs: another server (instructions only), or this computer's, not installed, stopped, or running. */
+    server: "remote" | "absent" | "stopped" | "running";
+    /**
+     * What has Voice Call's names in Pi Pocket's drop-in folder: nothing, the copy this app downloaded (unchanged), a
+     * copy from the extension gallery, or another copy (by hand, or the app's own copy edited since).
+     */
+    present: "none" | "desktop" | "gallery" | "other";
+    /** The commit of the app's own copy. */
+    commit?: string;
+    /** For another copy: the first of Voice Call's names that it has, and whether it is the app's own copy, edited. */
+    taken?: string;
+    edited?: boolean;
+    /** The app's own copy is an older pin than this app's. */
+    updateAvailable: boolean;
+    /** On in Pi Pocket; unknown while Pi Pocket is not running. */
+    enabled?: boolean;
+    /** Pi Pocket could not load it. */
+    error?: string;
+    /** This computer's Pi Pocket is older than the package needs. */
+    tooOld?: boolean;
+    /** The step under way. */
+    busy?: string;
+    /** What went wrong last. */
+    message?: string;
+    /** Pi Pocket's drop-in folder on this computer. */
+    folder: string;
+    /** The source at the pinned commit, and the command that installs it on another server. */
+    page: string;
+    command: string;
+    /** The pinned package: the same as the extension gallery's entry. */
+    pin: { repo: string; commit: string; version: string; minPocket: string; files: number; bytes: number };
+}
+
+export type VoiceCallAction = "install" | "remove" | "show-folder" | "open-page";
+
 export interface DictationAction {
     type: "download" | "cancel" | "remove" | "use";
     id: string;
@@ -464,6 +501,7 @@ export interface ConfigState {
     /** The dictation key as this computer's keyboard prints it ("Right Option", "⌃⇧D"); empty when none. */
     dictationKeyLabel: string;
     billionContext: BillionContextState;
+    voiceCall: VoiceCallState;
     runner: RunnerState;
 }
 
@@ -592,6 +630,7 @@ export interface GuiConfigApi {
     recordKey(on: boolean): Promise<void>;
     checkKey(keys: string): Promise<{ ok: true; key: string; label: string } | { ok: false; problem: string }>;
     billionContext(action: BillionContextAction): Promise<void>;
+    voiceCall(action: VoiceCallAction): Promise<void>;
     runner(action: RunnerAction): Promise<void>;
     /** Link this computer with a code from the server's Menu → Runners; rejects with the runner's message. */
     linkRunner(request: RunnerLinkRequest): Promise<void>;

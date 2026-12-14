@@ -29,6 +29,7 @@ const api: GuiConfigApi = {
     recordKey: (on) => ipcRenderer.invoke("config:record-key", on) as Promise<void>,
     checkKey: (keys) => ipcRenderer.invoke("config:check-key", keys) as ReturnType<GuiConfigApi["checkKey"]>,
     billionContext: (action) => ipcRenderer.invoke("config:billion-context", action) as Promise<void>,
+    voiceCall: (action) => ipcRenderer.invoke("config:voice-call", action) as Promise<void>,
     runner: (action) => ipcRenderer.invoke("config:runner", action) as Promise<void>,
     linkRunner: (request) => ipcRenderer.invoke("config:link-runner", request) as Promise<void>,
     onFocus: (listener) => {

@@ -2,7 +2,7 @@
 // ——— Calls from the config page ———
 import { existsSync } from "node:fs";
 import { app, dialog, ipcMain, shell, type IpcMainInvokeEvent } from "electron";
-import type { BillionContextAction, DictationAction, LocalAction } from "../../shared/types";
+import type { BillionContextAction, DictationAction, LocalAction, VoiceCallAction } from "../../shared/types";
 import { mayConnect } from "../connection/connection";
 import { isAppPage } from "./config-protocol";
 import { connectFailed } from "../connection/server-choice";
@@ -21,6 +21,7 @@ import { navigate } from "../window/navigation";
 import { openLocal, localAction } from "../local-server/use";
 import { LINKS } from "../app/links";
 import { billionContextAction } from "../billion-context/action";
+import { VOICE_CALL_ACTIONS, voiceCallAction } from "../voice-call/action";
 import { state as appState } from "../app/state";
 
 export function fromConfigPage(event: IpcMainInvokeEvent): boolean {
@@ -279,6 +280,15 @@ export function registerIpc(): void {
         }
 
         return billionContextAction(action as BillionContextAction);
+    });
+
+    // Only a named action: the page never gives a path, an address, or a file to install.
+    handle("config:voice-call", (_event, action) => {
+        if (typeof action !== "string" || !(VOICE_CALL_ACTIONS as readonly string[]).includes(action)) {
+            throw new Error("Not an action");
+        }
+
+        return voiceCallAction(action as VoiceCallAction);
     });
 
     handle("config:dictation", (_event, action) => {

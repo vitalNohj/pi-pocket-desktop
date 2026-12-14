@@ -9,6 +9,7 @@ import type { setUpDictation } from "../dictation/dictation";
 import type { setUpAnywhere } from "../dictation/anywhere";
 import type { setUpDictationKey } from "../dictation/dictation-key";
 import type { setUpBillionContext } from "../billion-context/billion-context";
+import type { setUpVoiceCall } from "../voice-call/voice-call";
 import type { setUpRunner } from "../runner/runner";
 import type { setUpLocalServer } from "../local-server/local-server";
 import type { LocalStopNotice, RemoteError } from "../connection/server-choice";
@@ -86,6 +87,8 @@ export interface Gui {
     dictationKey: ReturnType<typeof setUpDictationKey> | undefined;
     /** billion-context-pi-pocket in this computer's Pi Pocket (src/main/billion-context/billion-context.ts). */
     billionContext: ReturnType<typeof setUpBillionContext> | undefined;
+    /** Voice Call in this computer's Pi Pocket (src/main/voice-call/voice-call.ts). */
+    voiceCall: ReturnType<typeof setUpVoiceCall> | undefined;
     /** This computer as a runner for a server (src/main/runner/runner.ts). */
     runner: ReturnType<typeof setUpRunner> | undefined;
     /** The login link was opened: the next page drops it from the view's history. */
