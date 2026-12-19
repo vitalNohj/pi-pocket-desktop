@@ -603,11 +603,29 @@ test("Voice Call: on another server, the card shows only the source instructions
     assert.equal(screen.element("vc-min").textContent, "0.34.0");
 });
 
+test("Voice Call: the card follows the side chosen in Settings, not the server in use", async () => {
+    const screen = await page(async () => found);
+    const base = (await (screen.gui.state as () => Promise<import("../shared/types").ConfigState>)()).voiceCall;
+
+    // Connected here, with Another server chosen: the source instructions.
+    await screen.push({ viewing: "remote", voiceCall: { ...base, server: "running" } });
+    assert.equal(screen.element("vc-local").hidden, true);
+    assert.equal(screen.element("vc-remote").hidden, false);
+
+    // Connected to another server, with This computer chosen: the local card, with no Download, and why.
+    await screen.push({ viewing: "local", voiceCall: { ...base, server: "remote" } });
+    assert.equal(screen.element("vc-local").hidden, false);
+    assert.equal(screen.element("vc-remote").hidden, true);
+    assert.equal(screen.element("vc-install").hidden, true);
+    assert.equal(screen.element("vc-remove").hidden, true);
+    assert.match(screen.element("vc-detail").textContent, /uses the server on this computer/);
+});
+
 test("Voice Call: on this computer, Download shows while nothing is there, and sends only its action", async () => {
     const screen = await page(async () => found);
     const base = (await (screen.gui.state as () => Promise<import("../shared/types").ConfigState>)()).voiceCall;
 
-    await screen.push({ voiceCall: { ...base, server: "running" } });
+    await screen.push({ viewing: "local", voiceCall: { ...base, server: "running" } });
     assert.equal(screen.element("vc-local").hidden, false);
     assert.equal(screen.element("vc-remote").hidden, true);
     assert.equal(screen.element("vc-status").textContent, "Not installed");
@@ -620,10 +638,10 @@ test("Voice Call: on this computer, Download shows while nothing is there, and s
     assert.deepEqual(screen.voiceCalls, ["install", "show-folder"]);
 
     // Stopped, or too old: no Download, and the card says why.
-    await screen.push({ voiceCall: { ...base, server: "stopped" } });
+    await screen.push({ viewing: "local", voiceCall: { ...base, server: "stopped" } });
     assert.equal(screen.element("vc-install").hidden, true);
     assert.match(screen.element("vc-detail").textContent, /Start Pi Pocket/);
-    await screen.push({ voiceCall: { ...base, server: "running", tooOld: true } });
+    await screen.push({ viewing: "local", voiceCall: { ...base, server: "running", tooOld: true } });
     assert.equal(screen.element("vc-install").hidden, true);
     assert.match(screen.element("vc-detail").textContent, /needs Pi Pocket 0\.34\.0 or later/);
 });
@@ -632,23 +650,23 @@ test("Voice Call: a downloaded copy is off with next steps; a gallery or other c
     const screen = await page(async () => found);
     const base = (await (screen.gui.state as () => Promise<import("../shared/types").ConfigState>)()).voiceCall;
 
-    await screen.push({ voiceCall: { ...base, server: "running", present: "desktop", commit: base.pin.commit, enabled: false } });
+    await screen.push({ viewing: "local", voiceCall: { ...base, server: "running", present: "desktop", commit: base.pin.commit, enabled: false } });
     assert.equal(screen.element("vc-status").textContent, "Downloaded · off");
     assert.equal(screen.element("vc-install").hidden, true);
     assert.equal(screen.element("vc-remove").hidden, false);
     assert.equal(screen.element("vc-next").hidden, false);
 
-    await screen.push({ voiceCall: { ...base, server: "running", present: "desktop", commit: "0".repeat(40), updateAvailable: true, enabled: true } });
+    await screen.push({ viewing: "local", voiceCall: { ...base, server: "running", present: "desktop", commit: "0".repeat(40), updateAvailable: true, enabled: true } });
     assert.equal(screen.element("vc-install").hidden, false);
     assert.equal(screen.element("vc-install").textContent, "Update");
     assert.equal(screen.element("vc-next").hidden, true);
 
-    await screen.push({ voiceCall: { ...base, server: "running", present: "gallery" } });
+    await screen.push({ viewing: "local", voiceCall: { ...base, server: "running", present: "gallery" } });
     assert.equal(screen.element("vc-status").textContent, "Installed from the extension gallery");
     assert.equal(screen.element("vc-install").hidden, true);
     assert.equal(screen.element("vc-remove").hidden, true);
 
-    await screen.push({ voiceCall: { ...base, server: "running", present: "other", taken: "voice-call.ts", edited: false, message: "The app does not replace it." } });
+    await screen.push({ viewing: "local", voiceCall: { ...base, server: "running", present: "other", taken: "voice-call.ts", edited: false, message: "The app does not replace it." } });
     assert.equal(screen.element("vc-status").textContent, "Installed outside this app");
     assert.match(screen.element("vc-detail").textContent, /has voice-call\.ts already/);
     assert.equal(screen.element("vc-install").hidden, true);

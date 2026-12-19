@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -377,36 +377,105 @@ test("Remove turns it off, then removes only the app's own files; the speech eng
     assert.equal(voice.state().present, "other");
 });
 
-test("a first install cut off before its module was in place is taken back at the next look", async () => {
-    const w = world(V1.pin, V1.content);
-    const voice = setUpVoiceCall(w.host);
-    const stage = join(w.extensions, "_voice-call.download-x");
+const PLACEHOLDER_TEXT = "// Pi Pocket Desktop: Voice Call is being installed.\nexport default function (_host, web) { web.onDispose(() => {}); }\n";
+const installOf = (pin: VoiceCallPin) => ({ commit: pin.commit, files: pin.files.map(({ name, sha256 }) => ({ name, sha256 })) });
 
-    // As the app left it: a staging folder, the no-op module, the checked folder, and the record of the install.
+/** Writes the app's record for the world's data folder, as an action left it. */
+function setRecord(w: World, entry: unknown): void {
+    mkdirSync(w.home, { recursive: true });
+    writeFileSync(join(w.home, "installs.json"), JSON.stringify({ version: 1, installs: { [realpathSync(w.data)]: entry } }));
+}
+
+function readEntry(w: World): unknown {
+    return (JSON.parse(readFileSync(join(w.home, "installs.json"), "utf8")) as { installs: Record<string, unknown> }).installs[realpathSync(w.data)];
+}
+
+/** Runs `during` while Pi Pocket handles the request that turns Voice Call off. */
+function duringOff(w: World, during: () => void): void {
+    const request = w.host.request;
+
+    w.host.request = async (url, init) => {
+        if (init.method === "POST") {
+            during();
+        }
+
+        return request(url, init);
+    };
+}
+
+test("folders that only look like the app's, with no record of them, are never deleted or put back", async () => {
+    const w = world(V1.pin, V1.content);
+    const stage = join(w.extensions, "_voice-call.download-mine");
+    const aside = join(w.extensions, "_voice-call.previous-mine");
+
+    mkdirSync(stage);
+    writeFileSync(join(stage, "keep.txt"), "mine");
+    mkdirSync(aside);
+    writeFileSync(join(aside, MODULE), "export default function () { /* not checked */ }\n");
+
+    const before = tree(w.extensions);
+    const voice = setUpVoiceCall(w.host);
+
+    await voice.refresh();
+    assert.deepEqual(tree(w.extensions), before);
+    assert.equal(voice.state().present, "none");
+
+    // An install works beside them, and still leaves them as they are.
     await voice.install();
-    rmSync(join(w.extensions, MODULE));
-    writeFileSync(join(w.extensions, MODULE), "// Pi Pocket Desktop: Voice Call is being installed.\nexport default function (_host, web) { web.onDispose(() => {}); }\n");
+    assert.deepEqual(tree(w.extensions), { ...before, ...expected(V1.content) });
+});
+
+test("a first install cut off at its placeholder is taken back at the next look, with its own staging folder", async () => {
+    const w = world(V1.pin, V1.content);
+    const stage = join(realpathSync(w.extensions), "_voice-call.download-x");
+
     mkdirSync(stage);
     writeFileSync(join(stage, "x"), "x");
+    writeFileSync(join(w.extensions, MODULE), PLACEHOLDER_TEXT);
+    setRecord(w, { pending: { action: "install", stage, next: installOf(V1.pin), placed: true } });
+
+    const voice = setUpVoiceCall(w.host);
+
     await voice.refresh();
     assert.deepEqual(readdirSync(w.extensions), []);
     assert.equal(voice.state().present, "none");
+    assert.equal(readEntry(w), undefined);
 });
 
-test("an update cut off midway puts the old copy back", async () => {
+test("a first install cut off while its files went in takes back only its checked files; a copy made by hand stays", async () => {
+    const w = world(V1.pin, V1.content);
+
+    // Part of the helper folder is in, with the placeholder.
+    mkdirSync(join(w.extensions, FOLDER));
+    writeFileSync(join(w.extensions, FOLDER, "index.js"), V1.content.get(`${FOLDER}/index.js`)!);
+    writeFileSync(join(w.extensions, MODULE), PLACEHOLDER_TEXT);
+    setRecord(w, { pending: { action: "install", next: installOf(V1.pin), placed: true, published: true } });
+    await setUpVoiceCall(w.host).refresh();
+    assert.deepEqual(readdirSync(w.extensions), []);
+
+    // Not yet published: a helper folder is someone else's, even with the same files.
+    writeFileSync(join(w.extensions, MODULE), PLACEHOLDER_TEXT);
+    mkdirSync(join(w.extensions, FOLDER));
+    writeFileSync(join(w.extensions, FOLDER, "index.js"), V1.content.get(`${FOLDER}/index.js`)!);
+    setRecord(w, { pending: { action: "install", next: installOf(V1.pin), placed: true } });
+    await setUpVoiceCall(w.host).refresh();
+    assert.deepEqual(readdirSync(w.extensions), [FOLDER]);
+});
+
+test("an update cut off midway puts the old copy back, over the new copy's files only", async () => {
     const w = world(V1.pin, V1.content);
 
     await setUpVoiceCall(w.host).install();
 
-    // The record says the update began; the old copy is aside, and nothing is at the names.
-    const record = JSON.parse(readFileSync(join(w.home, "installs.json"), "utf8")) as { installs: Record<string, { current: unknown; previous?: unknown }> };
-    const key = Object.keys(record.installs)[0]!;
-    const aside = join(w.extensions, "_voice-call.previous-x");
+    // The old copy is aside; part of the new one is in place.
+    const aside = join(realpathSync(w.extensions), "_voice-call.previous-x");
 
-    record.installs[key] = { current: { commit: V2.pin.commit, files: V2.pin.files.map(({ name, sha256 }) => ({ name, sha256 })) }, previous: record.installs[key]!.current };
-    writeFileSync(join(w.home, "installs.json"), JSON.stringify(record));
     mkdirSync(aside);
-    execFileSync("mv", [join(w.extensions, MODULE), join(w.extensions, FOLDER), aside]);
+    renameSync(join(w.extensions, MODULE), join(aside, MODULE));
+    renameSync(join(w.extensions, FOLDER), join(aside, FOLDER));
+    mkdirSync(join(w.extensions, FOLDER));
+    writeFileSync(join(w.extensions, FOLDER, "index.js"), V2.content.get(`${FOLDER}/index.js`)!);
+    setRecord(w, { current: installOf(V1.pin), pending: { action: "update", aside, next: installOf(V2.pin), placed: true, published: true } });
 
     const voice = setUpVoiceCall({ ...w.host, pin: V2.pin });
 
@@ -415,6 +484,142 @@ test("an update cut off midway puts the old copy back", async () => {
     assert.equal(voice.state().present, "desktop");
     assert.equal(voice.state().commit, V1.pin.commit);
     assert.equal(voice.state().updateAvailable, true);
+    assert.deepEqual(readEntry(w), { current: installOf(V1.pin) });
+});
+
+test("an update cut off where a name is not free keeps the old copy aside, and Download says why", async () => {
+    const w = world(V1.pin, V1.content);
+
+    await setUpVoiceCall(w.host).install();
+
+    const aside = join(realpathSync(w.extensions), "_voice-call.previous-x");
+
+    mkdirSync(aside);
+    renameSync(join(w.extensions, MODULE), join(aside, MODULE));
+    renameSync(join(w.extensions, FOLDER), join(aside, FOLDER));
+    // Someone's own module took the name: it is not the new copy's, so the old one cannot go back over it.
+    writeFileSync(join(w.extensions, MODULE), "mine\n");
+    setRecord(w, { current: installOf(V1.pin), pending: { action: "update", aside, next: installOf(V2.pin), placed: true, published: true } });
+
+    const voice = setUpVoiceCall({ ...w.host, pin: V2.pin });
+
+    await voice.refresh();
+    assert.equal(readFileSync(join(w.extensions, MODULE), "utf8"), "mine\n");
+    assert.equal(readFileSync(join(aside, MODULE), "utf8"), V1.content.get(MODULE));
+    // The helper folder's name was free: it went back. The module waits aside, with the record.
+    assert.deepEqual(readdirSync(aside), [MODULE]);
+    assert.equal(readFileSync(join(w.extensions, FOLDER, "index.js"), "utf8"), V1.content.get(`${FOLDER}/index.js`));
+    await assert.rejects(voice.install(), /did not end/);
+    assert.equal(readFileSync(join(w.extensions, MODULE), "utf8"), "mine\n");
+    assert.equal(existsSync(join(aside, MODULE)), true);
+});
+
+test("a removal cut off midway ends at the next look, and the card is not stuck on an outside copy", async () => {
+    const w = world(V1.pin, V1.content);
+
+    await setUpVoiceCall(w.host).install();
+
+    // The module is aside; the helper folder is still in place.
+    const aside = join(realpathSync(w.extensions), "_voice-call.previous-x");
+
+    mkdirSync(aside);
+    renameSync(join(w.extensions, MODULE), join(aside, MODULE));
+    setRecord(w, { current: installOf(V1.pin), pending: { action: "remove", aside } });
+
+    const voice = setUpVoiceCall(w.host);
+
+    await voice.refresh();
+    assert.deepEqual(readdirSync(w.extensions), []);
+    assert.equal(voice.state().present, "none");
+    assert.equal(readEntry(w), undefined);
+});
+
+test("an edit saved while Pi Pocket turns Voice Call off is never removed or replaced", async () => {
+    for (const action of ["remove", "update"] as const) {
+        const w = world(V1.pin, V1.content);
+
+        await setUpVoiceCall(w.host).install();
+        duringOff(w, () => writeFileSync(join(w.extensions, FOLDER, "index.js"), "my edit\n"));
+
+        const voice = setUpVoiceCall(action === "update" ? { ...w.host, pin: V2.pin, request: w.host.request } : w.host);
+
+        if (action === "update") {
+            w.served.clear();
+
+            for (const [name, text] of V2.content) {
+                w.served.set(fileUrl(V2.pin, name), text);
+            }
+        }
+
+        await assert.rejects(action === "remove" ? voice.remove() : voice.install(), /changed while the app/, action);
+        assert.equal(readFileSync(join(w.extensions, FOLDER, "index.js"), "utf8"), "my edit\n", action);
+        assert.equal(readFileSync(join(w.extensions, MODULE), "utf8"), V1.content.get(MODULE), action);
+        assert.deepEqual(readdirSync(w.extensions).sort(), [FOLDER, MODULE], action);
+        assert.equal(voice.state().present, "other", action);
+    }
+});
+
+test("a first install stops when another Voice Call appears while Pi Pocket turns the placeholder off", async () => {
+    for (const name of ["voice-call.js", "voice-call.mjs", "voice-call.gallery.json", FOLDER]) {
+        const w = world(V1.pin, V1.content);
+
+        duringOff(w, () => (name === FOLDER ? mkdirSync(join(w.extensions, FOLDER)) : writeFileSync(join(w.extensions, name), "mine")));
+
+        const voice = setUpVoiceCall(w.host);
+
+        await assert.rejects(voice.install(), /changed while the app downloaded Voice Call/, name);
+        assert.deepEqual(readdirSync(w.extensions), [name], name);
+        assert.equal(readEntry(w), undefined, name);
+    }
+});
+
+test("Download stops when Pi Pocket's data folder or server changes during the download", async () => {
+    for (const change of ["data", "server"] as const) {
+        const w = world(V1.pin, V1.content);
+        const other = mkdtempSync(join(tmpdir(), "vc-other-"));
+        const fetch = w.host.fetch;
+        let data = w.data;
+
+        mkdirSync(join(other, "extensions"));
+        writeFileSync(join(other, "config.json"), JSON.stringify({ ownerToken: "owner-token" }));
+        w.host.dataFolder = () => data;
+        w.host.fetch = async (url, init) => {
+            if (change === "data") {
+                data = other;
+            } else {
+                w.local.url = "http://127.0.0.1:10";
+            }
+
+            return fetch(url, init);
+        };
+
+        const voice = setUpVoiceCall(w.host);
+
+        await assert.rejects(voice.install(), /Pi Pocket changed while the app downloaded Voice Call/, change);
+        assert.deepEqual(readdirSync(w.extensions), [], change);
+        assert.deepEqual(readdirSync(join(other, "extensions")), [], change);
+        assert.equal(w.calls.some((call) => call.body !== undefined), false, change);
+    }
+});
+
+test("a refresh while an action runs waits for it: recovery never takes the folders of an install under way", async () => {
+    const w = world(V1.pin, V1.content);
+    const voice = setUpVoiceCall(w.host);
+    const fetch = w.host.fetch;
+    const refreshes: Promise<void>[] = [];
+
+    w.host.fetch = async (url, init) => {
+        refreshes.push(voice.refresh());
+
+        return fetch(url, init);
+    };
+
+    const first = voice.install();
+
+    await first;
+    await Promise.all(refreshes);
+    assert.deepEqual(tree(w.extensions), expected(V1.content));
+    assert.equal(voice.state().present, "desktop");
 });
 
 test("the remote command downloads, checks every SHA-256, and refuses an existing Voice Call", () => {
@@ -444,6 +649,17 @@ test("the remote command downloads, checks every SHA-256, and refuses an existin
 
     // There already: refused, and nothing changes.
     assert.throws(run, /voice-call\.ts is there already/);
+
+    // A name that appears during the download: refused before anything moves in; nothing is replaced or nested.
+    rmSync(join(home, ".pi-pocket", "extensions"), { recursive: true });
+    mkdirSync(join(home, ".pi-pocket", "extensions"));
+    writeFileSync(join(bin, "curl-real"), readFileSync(join(bin, "curl")));
+    writeFileSync(join(bin, "curl"), `#!/bin/sh\nmkdir -p "$HOME/.pi-pocket/extensions/${FOLDER}"\nexec "${join(bin, "curl-real")}" "$@"\n`, { mode: 0o755 });
+    execFileSync("chmod", ["+x", join(bin, "curl-real")]);
+    assert.throws(run, /voice-call is there already/);
+    assert.deepEqual(readdirSync(join(home, ".pi-pocket", "extensions")), [FOLDER]);
+    assert.deepEqual(readdirSync(join(home, ".pi-pocket", "extensions", FOLDER)), []);
+    renameSync(join(bin, "curl-real"), join(bin, "curl"));
 
     // A tampered file: refused, and nothing is installed.
     rmSync(join(home, ".pi-pocket", "extensions"), { recursive: true });

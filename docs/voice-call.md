@@ -27,14 +27,15 @@ In each case, Download and Remove do nothing, and the card says why.
 ## Update and Remove
 
 - A newer app can pin a newer package. Then the card shows **Update**. An update turns Voice Call off, moves the old files aside, and puts the new ones in place. You turn it on again in Pi Pocket.
-- If the app or the computer stops during an install, the app puts things back on its next look: the old copy for an update, or nothing for a first install. It touches only files that are provably its own.
+- Before an install, an update, or a removal changes anything, the app records it: the exact folders it makes (their names start with `_`, so Pi Pocket does not load them) and the hashes of the copy it puts in. If the action fails, or the app or the computer stops, the app ends or undoes it at once or on its next look: nothing for a first install, the old copy for an update, and nothing for a removal. It touches only the folders it recorded, and only files whose hashes it checks. A folder that only looks like one of its own stays as it is. If it cannot prove the files are its own, it leaves them, and the card says that the earlier action did not end.
+- Download keeps the Pi Pocket data folder and server that it started with. If Pi Pocket restarts with another data folder during the download, nothing is installed. While Pi Pocket turns Voice Call off, the app waits, then checks the folder again: a file edited in that time, or another Voice Call that appeared, stops the action, and nothing is replaced or removed.
 - **Remove** asks first. It turns Voice Call off and removes `voice-call.ts` and `voice-call/`. Speech engines that you set up stay in Pi Pocket's data folder. Remove them in the call's panel first if you want that space back.
 
 ## Another server
 
-The app cannot install on a remote server. With **Another server**, the card shows two ways to do it on that server:
+The app cannot install on a remote server. With **Another server** chosen in Settings, the card shows two ways to do it on that server:
 
 - In that server's Pi Pocket, open **Menu → Extensions → Find extensions** and install **Voice Call**. This is the same package.
-- On Linux or macOS, run the card's command on that server. It downloads the pinned files to a temporary folder, checks each SHA-256, and only then moves them into `~/.pi-pocket/extensions`. It stops if any Voice Call name is there already. Change `~/.pi-pocket` if the server uses another data folder.
+- On Linux or macOS, run the card's command on that server. It downloads the pinned files to a temporary folder, checks each SHA-256, and only then moves them into `~/.pi-pocket/extensions`. It stops if any Voice Call name is there already, both before the download and again before it moves the files in. It makes the `voice-call` folder new and links the module in, so it never replaces or nests into a name that is taken. Change `~/.pi-pocket` if the server uses another data folder.
 
 Then turn on **voice-call** in that server's **Menu → Extensions**.

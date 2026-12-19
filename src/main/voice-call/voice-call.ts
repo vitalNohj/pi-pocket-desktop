@@ -7,9 +7,9 @@
  * The app replaces or removes only a copy that it downloaded itself, and whose files are still exactly those it wrote.
  * A copy from the gallery, or one put there by hand, stays as it is.
  */
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { lstatSync, readFileSync, readdirSync, realpathSync } from "node:fs";
-import { mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { Settings, VoiceCallState } from "../../shared/types";
 import { compareVersions } from "../local-server/local-versions";
@@ -106,30 +106,36 @@ export function sourcePage(pin: VoiceCallPin): string {
 }
 
 /**
- * For another server (Linux or macOS), run there: downloads the pinned files to a temporary folder, checks each
- * SHA-256, and only then moves them into the extensions folder. It refuses when any Voice Call name is there already.
+ * For another server (Linux or macOS), run there: downloads the pinned files to a temporary folder in the extensions
+ * folder, checks each SHA-256, and only then puts them in, with steps that never replace or nest into a name that is
+ * taken (`mkdir` for a folder, `ln` for a file). It refuses when any Voice Call name is there, before the download and
+ * again before it puts the files in; a step that fails removes only what this run made.
  */
 export function remoteCommand(pin: VoiceCallPin): string {
     const folders = [...new Set(pin.files.map((file) => dirname(file.name)).filter((folder) => folder !== "."))];
     const sums = pin.files.map((file) => `${file.sha256}  ${file.name}`).join("\\n");
     const base = fileUrl(pin, "").replace(/\/$/, "");
     const top = [...new Set(pin.files.map((file) => file.name.split("/")[0]!))].sort((a, b) => Number(a.endsWith(".ts")) - Number(b.endsWith(".ts")));
+    const put = top
+        .map((name) => (pin.files.some((file) => file.name === name) ? `ln "$t/${name}" ${name}; ` : `mkdir ${name}; m="$m ${name}"; mv "$t/${name}/"* ${name}/; `))
+        .join("");
 
     return (
         `(set -e; cd ~/.pi-pocket/extensions; ` +
-        `for n in ${TAKEN.join(" ")}; do if [ -e "$n" ] || [ -L "$n" ]; then echo "$n is there already: Voice Call was not installed." >&2; exit 1; fi; done; ` +
-        `t=$(mktemp -d); trap 'rm -rf "$t"' EXIT; ` +
+        `vc_free() { for n in ${TAKEN.join(" ")}; do if [ -e "$n" ] || [ -L "$n" ]; then echo "$n is there already: Voice Call was not installed." >&2; return 1; fi; done; }; vc_free; ` +
+        `t=$(mktemp -d ./${STAGE_PREFIX}XXXXXX); m=""; trap 'rm -rf "$t" $m' EXIT; ` +
         (folders.length === 0 ? "" : `mkdir -p ${folders.map((folder) => `"$t/${folder}"`).join(" ")}; `) +
         `for f in ${pin.files.map((file) => file.name).join(" ")}; do curl -fsSL --proto '=https' -o "$t/$f" "${base}/$f"; done; ` +
         `if command -v sha256sum >/dev/null; then c="sha256sum -c -"; else c="shasum -a 256 -c -"; fi; ` +
         `(cd "$t" && printf '${sums}\\n' | $c); ` +
-        `for f in ${top.join(" ")}; do mv "$t/$f" .; done)`
+        `vc_free; ${put}m="")`
     );
 }
 
 /** What holds the name while the app turns it off: it does nothing, even if an old choice turns it on. */
 const PLACEHOLDER = "// Pi Pocket Desktop: Voice Call is being installed.\nexport default function (_host, web) { web.onDispose(() => {}); }\n";
 const DOWNLOAD_MS = 60_000;
+const API_MS = 15_000;
 
 export interface VoiceCallHost {
     /** The app's own folder for Voice Call: the record of what it installed. */
@@ -154,10 +160,43 @@ export interface Install {
     files: { name: string; sha256: string }[];
 }
 
-/** By the real path of Pi Pocket's data folder. While an update is under way, `previous` is the copy it replaces. */
+/**
+ * An action under way, recorded before it changes anything: the exact folders it makes in the drop-in folder (their
+ * names start with "_", which the loader skips), the copy it puts in, and how far it got. Recovery touches only these
+ * folders, and only files whose hashes it checks.
+ */
+interface Pending {
+    action: "install" | "update" | "remove";
+    /** The folder that the checked download goes into. */
+    stage?: string;
+    /** The folder that holds the old copy while an update or a removal is under way. */
+    aside?: string;
+    /** The copy that an install or an update puts in. */
+    next?: Install;
+    /** A first install wrote its placeholder module. */
+    placed?: boolean;
+    /** The checked files started to go under Voice Call's names. */
+    published?: boolean;
+}
+
+/** What the app has in one data folder: its copy, and the action under way there. */
+interface Entry {
+    current?: Install;
+    pending?: Pending;
+}
+
+/** By the real path of Pi Pocket's data folder. */
 interface InstallRecord {
     version: 1;
-    installs: { [data: string]: { current: Install; previous?: Install } };
+    installs: { [data: string]: Entry };
+}
+
+/** Where an action works, fixed when it starts: Pi Pocket's data folder, its real path (the record's key), its drop-in folder, and the server's address. */
+interface Target {
+    data: string;
+    key: string;
+    root: string;
+    url: string | undefined;
 }
 
 /** What is in the drop-in folder under Voice Call's names. */
@@ -237,12 +276,68 @@ function hashIs(root: string, file: { name: string; sha256: string }): boolean {
     }
 }
 
-/** Whether `root` holds exactly what the app installed: the module and its helper folder, unchanged. */
-export function copyIs(root: string, install: Install): boolean {
+/** Whether `dir` holds exactly the part `name` (the module, or the helper folder) of `install`; for no helpers, nothing there. */
+function partIs(dir: string, name: string, install: Install): boolean {
+    if (name === FOLDER) {
+        return folderIs(dir, install);
+    }
+
     const module = install.files.find((file) => file.name === MODULE);
 
-    return module !== undefined && kindOf(join(root, MODULE)) === "file" && hashIs(root, module) && folderIs(root, install);
+    return module !== undefined && kindOf(join(dir, MODULE)) === "file" && hashIs(dir, module);
 }
+
+/**
+ * Whether the part `name` in `dir` holds only files of `install`, with their hashes: nothing there, the module, or a
+ * helper folder with some or all of its files. Only such a part is the app's to delete.
+ */
+function partWithin(dir: string, name: string, install: Install): boolean {
+    const kind = kindOf(join(dir, name));
+
+    if (kind === undefined) {
+        return true;
+    }
+
+    if (name === MODULE) {
+        return partIs(dir, MODULE, install);
+    }
+
+    if (kind !== "folder") {
+        return false;
+    }
+
+    const listed = filesIn(join(dir, FOLDER), FOLDER);
+
+    return (
+        listed !== undefined &&
+        listed.every((path) => {
+            const file = install.files.find((each) => each.name === path);
+
+            return file !== undefined && hashIs(dir, file);
+        })
+    );
+}
+
+/** Whether `root` holds exactly what the app installed: the module and its helper folder, unchanged. */
+export function copyIs(root: string, install: Install): boolean {
+    return partIs(root, MODULE, install) && partIs(root, FOLDER, install);
+}
+
+/** Whether a folder the app made holds nothing but parts of `install`: then the app may delete it. */
+function asideWithin(aside: string, install: Install | undefined): boolean {
+    try {
+        if (install === undefined) {
+            return readdirSync(aside).length === 0;
+        }
+
+        return readdirSync(aside).every((name) => (name === MODULE || name === FOLDER) && partWithin(aside, name, install));
+    } catch {
+        return kindOf(aside) === undefined;
+    }
+}
+
+/** An error that the card shows as it is. */
+const changedWhile = (what: string): Error => new Error(`The extensions folder changed while the app ${what}. Nothing was changed.`);
 
 export function setUpVoiceCall(host: VoiceCallHost) {
     const pin = host.pin ?? VOICE_CALL_PIN;
@@ -251,8 +346,40 @@ export function setUpVoiceCall(host: VoiceCallHost) {
     let message: string | undefined;
     let present: Present = { kind: "none" };
     let module: ModuleInfo | undefined;
+    /** Every look at the folder and every change to it, one at a time. */
+    let queue: Promise<unknown> = Promise.resolve();
 
-    const folder = () => join(host.dataFolder(), "extensions");
+    const serial = <T>(work: () => Promise<T>): Promise<T> => {
+        const run = queue.then(work, work);
+
+        queue = run.catch(() => {});
+
+        return run;
+    };
+
+    const realKey = (data: string): string => {
+        try {
+            return realpathSync(data);
+        } catch {
+            return data;
+        }
+    };
+
+    /** Where Pi Pocket is now. An action keeps the target it started with. */
+    const target = (): Target => {
+        const data = host.dataFolder();
+
+        const key = realKey(data);
+
+        return { data, key, root: join(key, "extensions"), url: host.local().url };
+    };
+
+    /** Pi Pocket's data folder and server are still the action's: else it stops before it changes anything more. */
+    const sameTarget = (t: Target, what: string): void => {
+        if (host.settings().server.mode === "remote" || realKey(host.dataFolder()) !== t.key || host.local().url !== t.url) {
+            throw new Error(`Pi Pocket changed while the app ${what}. Nothing was changed.`);
+        }
+    };
 
     const readRecord = (): InstallRecord => {
         try {
@@ -268,21 +395,15 @@ export function setUpVoiceCall(host: VoiceCallHost) {
         return { version: 1, installs: {} };
     };
 
-    const dataKey = (): string => {
-        try {
-            return realpathSync(host.dataFolder());
-        } catch {
-            return host.dataFolder();
-        }
-    };
+    const entryOf = (t: Target): Entry => readRecord().installs[t.key] ?? {};
 
-    const saveRecord = async (entry: { current: Install; previous?: Install } | undefined): Promise<void> => {
+    const saveEntry = async (t: Target, entry: Entry): Promise<void> => {
         const record = readRecord();
 
-        if (entry === undefined) {
-            delete record.installs[dataKey()];
+        if (entry.current === undefined && entry.pending === undefined) {
+            delete record.installs[t.key];
         } else {
-            record.installs[dataKey()] = entry;
+            record.installs[t.key] = entry;
         }
 
         await mkdir(host.home, { recursive: true });
@@ -290,84 +411,159 @@ export function setUpVoiceCall(host: VoiceCallHost) {
         await rename(`${recordPath}.next`, recordPath);
     };
 
-    const placeholderThere = (): boolean => {
+    const placeholderThere = (root: string): boolean => {
         try {
-            return kindOf(join(folder(), MODULE)) === "file" && readFileSync(join(folder(), MODULE), "utf8") === PLACEHOLDER;
+            return kindOf(join(root, MODULE)) === "file" && readFileSync(join(root, MODULE), "utf8") === PLACEHOLDER;
         } catch {
             return false;
         }
     };
 
-    const ownFolders = (prefix: string): string[] => {
-        try {
-            return readdirSync(folder()).filter((name) => name.startsWith(prefix) && kindOf(join(folder(), name)) === "folder");
-        } catch {
-            return [];
+    /** The names that are not the app's own: the loader's other module names, and the gallery's sidecar. */
+    const othersFree = (root: string): boolean => TAKEN.every((name) => name === MODULE || name === FOLDER || kindOf(join(root, name)) === undefined);
+
+    /** A new folder of the app's, by an exact name that it records before it makes the folder. */
+    const ownFolder = (root: string, prefix: string): string => join(root, `${prefix}${randomBytes(6).toString("hex")}`);
+
+    /** A folder the app recorded: by its exact name, in the drop-in folder, never a link. */
+    const recorded = (t: Target, path: string | undefined, prefix: string): path is string =>
+        path !== undefined && dirname(path) === t.root && path.slice(t.root.length + 1).startsWith(prefix);
+
+    const removeFolder = async (path: string): Promise<void> => {
+        if (kindOf(path) === "folder") {
+            await rm(path, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
         }
     };
 
     /**
-     * Puts back what an install that stopped in the middle (the app quit, or the computer did) left: the copy it was
-     * replacing, or nothing where it was a first install. Only files that are provably the app's own are touched.
+     * Ends what an action left when it stopped in the middle (it failed, or the app or the computer quit): a first
+     * install is taken back, an update ends or puts the old copy back, and a removal ends. It touches only the folders
+     * that the action recorded, and only files whose hashes it checks. What it cannot prove is the app's own, it leaves
+     * as it is, and keeps the record.
      */
-    const recover = async (): Promise<void> => {
-        const root = folder();
-        const entry = readRecord().installs[dataKey()];
+    const recover = async (t: Target): Promise<void> => {
+        const entry = entryOf(t);
+        const pending = entry.pending;
+        const root = t.root;
 
-        for (const name of ownFolders(STAGE_PREFIX)) {
-            await rm(join(root, name), { recursive: true, force: true });
-        }
-
-        for (const name of ownFolders(ASIDE_PREFIX)) {
-            const aside = join(root, name);
-
-            // The new module is in place: the update ended, all but its record. Else put the old copy back.
-            if (entry !== undefined && copyIs(root, entry.current)) {
-                await rm(aside, { recursive: true, force: true });
-                continue;
+        if (pending === undefined) {
+            if (entry.current !== undefined && kindOf(join(root, MODULE)) === undefined && kindOf(join(root, FOLDER)) === undefined) {
+                // Its copy is gone (removed by hand): the app owns nothing there now.
+                await saveEntry(t, {});
             }
 
-            const folderOk =
-                kindOf(join(root, FOLDER)) === undefined ||
-                (entry !== undefined && (folderIs(root, entry.current) || (entry.previous !== undefined && folderIs(root, entry.previous))));
+            return;
+        }
 
-            if (kindOf(join(root, MODULE)) === undefined && folderOk) {
-                for (const each of [FOLDER, MODULE]) {
-                    if (kindOf(join(aside, each)) !== undefined) {
-                        await rm(join(root, each), { recursive: true, force: true });
-                        await rename(join(aside, each), join(root, each));
+        if (recorded(t, pending.stage, STAGE_PREFIX)) {
+            await removeFolder(pending.stage);
+        }
+
+        const aside = recorded(t, pending.aside, ASIDE_PREFIX) ? pending.aside : undefined;
+        const next = pending.next;
+        const old = entry.current;
+        /** A part under Voice Call's names that the action put there: the new copy's files, and no gallery copy beside them. */
+        const published = (name: string): boolean =>
+            pending.published === true && next !== undefined && kindOf(join(root, GALLERY_SIDECAR)) === undefined && partWithin(root, name, next);
+
+        // The new copy is in place: the install or the update ended, all but its record.
+        if (pending.action !== "remove" && pending.published === true && next !== undefined && copyIs(root, next) && othersFree(root)) {
+            if (aside !== undefined && asideWithin(aside, old)) {
+                await removeFolder(aside);
+            }
+
+            await saveEntry(t, { current: next });
+
+            return;
+        }
+
+        if (pending.action === "install") {
+            // A first install takes back only what it put under the names: the placeholder, then the checked files.
+            if (kindOf(join(root, FOLDER)) === "folder" && published(FOLDER)) {
+                await removeFolder(join(root, FOLDER));
+            }
+
+            if (pending.placed === true && (placeholderThere(root) || (kindOf(join(root, MODULE)) !== undefined && published(MODULE)))) {
+                await rm(join(root, MODULE), { force: true });
+            }
+
+            await saveEntry(t, {});
+
+            return;
+        }
+
+        const moved = aside !== undefined && kindOf(aside) === "folder" && readdirSync(aside).length > 0;
+
+        if (pending.action === "remove") {
+            // Moved aside but not the old copy's own (edited while Pi Pocket turned it off): it goes back, and stays.
+            if (moved && !asideWithin(aside, old)) {
+                for (const name of [FOLDER, MODULE]) {
+                    if (kindOf(join(aside, name)) !== undefined && kindOf(join(root, name)) === undefined) {
+                        await rename(join(aside, name), join(root, name));
                     }
                 }
 
-                await rm(aside, { recursive: true, force: true });
-            }
-        }
-
-        // A first install that stopped before its module was in place: only its placeholder, and its checked folder.
-        if (placeholderThere()) {
-            if (entry !== undefined && entry.previous === undefined && folderIs(root, entry.current)) {
-                await rm(join(root, FOLDER), { recursive: true, force: true });
-            }
-
-            await rm(join(root, MODULE), { force: true });
-        }
-
-        if (entry !== undefined) {
-            if (copyIs(root, entry.current)) {
-                if (entry.previous !== undefined) {
-                    await saveRecord({ current: entry.current });
+                if (readdirSync(aside).length > 0) {
+                    return;
                 }
-            } else if (entry.previous !== undefined && copyIs(root, entry.previous)) {
-                await saveRecord({ current: entry.previous });
-            } else if (kindOf(join(root, MODULE)) === undefined && kindOf(join(root, FOLDER)) === undefined) {
-                // Its copy is gone (removed by hand, or a first install put back): the app owns nothing there now.
-                await saveRecord(undefined);
+
+                await removeFolder(aside);
+                await saveEntry(t, old === undefined ? {} : { current: old });
+
+                return;
+            }
+
+            // Nothing moved aside yet: the copy is as it was. Else the owner confirmed it, and Pi Pocket turned it off: it ends.
+
+            if (moved && old !== undefined) {
+                for (const name of [MODULE, FOLDER]) {
+                    if (kindOf(join(root, name)) !== undefined && partWithin(root, name, old)) {
+                        await rm(join(root, name), { recursive: true, force: true });
+                    }
+                }
+            }
+
+            if (aside !== undefined) {
+                await removeFolder(aside);
+            }
+
+            await saveEntry(t, moved || old === undefined ? {} : { current: old });
+
+            return;
+        }
+
+        // An update that did not end: what was moved aside goes back, over nothing or over the new copy's own files.
+        if (aside !== undefined && moved) {
+            for (const name of [FOLDER, MODULE]) {
+                if (kindOf(join(aside, name)) === undefined) {
+                    continue;
+                }
+
+                const there = kindOf(join(root, name));
+
+                if (there !== undefined && !published(name)) {
+                    continue;
+                }
+
+                await rm(join(root, name), { recursive: true, force: true });
+                await rename(join(aside, name), join(root, name));
+            }
+
+            // What could not go back stays, with the record, until its name is free again.
+            if (readdirSync(aside).length > 0) {
+                return;
             }
         }
+
+        if (aside !== undefined) {
+            await removeFolder(aside);
+        }
+
+        await saveEntry(t, old === undefined ? {} : { current: old });
     };
 
-    const classify = (): Present => {
-        const root = folder();
+    const classify = (t: Target): Present => {
+        const root = t.root;
         const taken = TAKEN.filter((name) => kindOf(join(root, name)) !== undefined);
 
         if (taken.length === 0) {
@@ -378,21 +574,19 @@ export function setUpVoiceCall(host: VoiceCallHost) {
             return { kind: "gallery" };
         }
 
-        const entry = readRecord().installs[dataKey()];
+        const entry = entryOf(t);
         const onlyOurNames = taken.every((name) => name === MODULE || name === FOLDER);
 
-        for (const install of entry === undefined ? [] : [entry.current, ...(entry.previous === undefined ? [] : [entry.previous])]) {
-            if (onlyOurNames && copyIs(root, install)) {
-                return { kind: "desktop", install };
-            }
+        if (onlyOurNames && entry.current !== undefined && copyIs(root, entry.current)) {
+            return { kind: "desktop", install: entry.current };
         }
 
-        return { kind: "other", name: taken[0]!, edited: entry !== undefined && onlyOurNames };
+        return { kind: "other", name: taken[0]!, edited: entry.current !== undefined && onlyOurNames };
     };
 
-    const ownerToken = (): string => {
+    const ownerToken = (data: string): string => {
         try {
-            const config = JSON.parse(readFileSync(join(host.dataFolder(), "config.json"), "utf8")) as { ownerToken?: unknown };
+            const config = JSON.parse(readFileSync(join(data, "config.json"), "utf8")) as { ownerToken?: unknown };
 
             if (typeof config.ownerToken === "string" && config.ownerToken !== "") {
                 return config.ownerToken;
@@ -401,27 +595,38 @@ export function setUpVoiceCall(host: VoiceCallHost) {
             // Below.
         }
 
-        throw new Error(`Pi Pocket's owner sign-in was not found in ${host.dataFolder()}.`);
+        throw new Error(`Pi Pocket's owner sign-in was not found in ${data}.`);
     };
 
-    /** Calls Pi Pocket's extension API as its owner, and keeps what it says about Voice Call. */
-    const api = async (path: string, body?: unknown): Promise<void> => {
-        const url = host.local().url;
-
-        if (url === undefined) {
+    /** Calls Pi Pocket's extension API as its owner, with a deadline, and keeps what it says about Voice Call. */
+    const api = async (t: Target, path: string, body?: unknown): Promise<void> => {
+        if (t.url === undefined) {
             throw new Error("Start Pi Pocket first.");
         }
 
-        const response = await host.request(`${url}${path}`, {
-            method: body === undefined ? "GET" : "POST",
-            headers: {
-                authorization: `Bearer ${ownerToken()}`,
-                "x-pocket": "1",
-                ...(body === undefined ? {} : { "content-type": "application/json" }),
-            },
-            ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-        });
-        const answer = (await response.json().catch(() => undefined)) as { error?: string; modules?: ModuleInfo[] } | undefined;
+        const signal = AbortSignal.timeout(API_MS);
+        let answer: { error?: string; modules?: ModuleInfo[] } | undefined;
+        let response: Response;
+
+        try {
+            response = await host.request(`${t.url}${path}`, {
+                signal,
+                method: body === undefined ? "GET" : "POST",
+                headers: {
+                    authorization: `Bearer ${ownerToken(t.data)}`,
+                    "x-pocket": "1",
+                    ...(body === undefined ? {} : { "content-type": "application/json" }),
+                },
+                ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+            });
+            answer = (await response.json().catch(() => {
+                signal.throwIfAborted();
+
+                return undefined;
+            })) as typeof answer;
+        } catch (error) {
+            throw signal.aborted ? new Error(`Pi Pocket did not answer in ${String(API_MS / 1000)} seconds.`) : error;
+        }
 
         if (!response.ok) {
             throw new Error(answer?.error ?? `Pi Pocket answered HTTP ${String(response.status)}.`);
@@ -435,8 +640,8 @@ export function setUpVoiceCall(host: VoiceCallHost) {
     };
 
     /** Off, and Pi Pocket says so. A module that cannot be confirmed off is never given real code. */
-    const turnOff = async (): Promise<void> => {
-        await api(`/api/extensions/${encodeURIComponent(MODULE)}`, { enabled: false });
+    const turnOff = async (t: Target): Promise<void> => {
+        await api(t, `/api/extensions/${encodeURIComponent(MODULE)}`, { enabled: false });
 
         if (module === undefined || module.enabled) {
             throw new Error("Pi Pocket did not confirm that Voice Call is off. Nothing was installed.");
@@ -500,7 +705,7 @@ export function setUpVoiceCall(host: VoiceCallHost) {
         return data;
     };
 
-    /** Downloads and checks every file into `stage`, before anything in the drop-in folder changes. */
+    /** Downloads and checks every file into `stage`, before anything under Voice Call's names changes. */
     const fetchAll = async (stage: string, step: (text: string) => void): Promise<void> => {
         const total = pin.files.reduce((sum, file) => sum + file.size, 0);
         let received = 0;
@@ -526,87 +731,73 @@ export function setUpVoiceCall(host: VoiceCallHost) {
         }
     };
 
-    /** First install: hold the name with a module that does nothing, turn it off, then put the checked files in. */
-    const placeNew = async (stage: string): Promise<void> => {
-        const root = folder();
-        let folderPlaced = false;
+    /**
+     * Puts the checked files in, under names that are free: the helper folder is made new (`mkdir` fails on a taken
+     * name, so nothing is replaced or nested), and the module goes last, once its own name is free or the placeholder.
+     */
+    const publish = async (t: Target, stage: string, what: string, unpublish: () => Promise<void>): Promise<void> => {
+        if (kindOf(join(stage, FOLDER)) !== undefined) {
+            try {
+                await mkdir(join(t.root, FOLDER));
+            } catch {
+                // Not made by the app: recovery must not take it for the new copy's.
+                await unpublish();
+                throw changedWhile(what);
+            }
 
-        await writeFile(join(root, MODULE), PLACEHOLDER, { flag: "wx" });
+            for (const name of readdirSync(join(stage, FOLDER))) {
+                await rename(join(stage, FOLDER, name), join(t.root, FOLDER, name));
+            }
+        }
 
-        try {
-            await turnOff();
+        if (!othersFree(t.root) || (kindOf(join(t.root, MODULE)) !== undefined && !placeholderThere(t.root))) {
+            throw changedWhile(what);
+        }
 
-            if (kindOf(join(stage, FOLDER)) !== undefined) {
-                if (kindOf(join(root, FOLDER)) !== undefined) {
-                    throw new Error(`The extensions folder has ${FOLDER} now, which this app did not install. Nothing was installed.`);
+        await rename(join(stage, MODULE), join(t.root, MODULE));
+    };
+
+    /** Moves the app's own copy into `aside`, and checks there that it is still exactly that copy; else puts it back. */
+    const moveAside = async (t: Target, install: Install, aside: string, what: string): Promise<void> => {
+        await mkdir(aside);
+
+        // The module first: without it, the loader has nothing to load while the folder moves.
+        for (const name of [MODULE, FOLDER]) {
+            if (kindOf(join(t.root, name)) !== undefined) {
+                await rename(join(t.root, name), join(aside, name));
+            }
+        }
+
+        if (!partIs(aside, MODULE, install) || !partIs(aside, FOLDER, install)) {
+            for (const name of [FOLDER, MODULE]) {
+                if (kindOf(join(aside, name)) !== undefined && kindOf(join(t.root, name)) === undefined) {
+                    await rename(join(aside, name), join(t.root, name));
                 }
-
-                await rename(join(stage, FOLDER), join(root, FOLDER));
-                folderPlaced = true;
             }
 
-            if (!placeholderThere()) {
-                throw new Error(`${MODULE} changed while the app installed Voice Call. Nothing was installed.`);
-            }
-
-            await rename(join(stage, MODULE), join(root, MODULE));
-        } catch (error) {
-            if (folderPlaced) {
-                await rm(join(root, FOLDER), { recursive: true, force: true }).catch(() => {});
-            }
-
-            if (placeholderThere()) {
-                await rm(join(root, MODULE), { force: true }).catch(() => {});
-            }
-
-            throw error;
+            throw changedWhile(what);
         }
     };
 
-    /** A newer pin over the app's own copy: off first, the old files kept aside until the new ones are in place. */
-    const replaceOwn = async (stage: string): Promise<void> => {
-        const root = folder();
+    /** The app's own copy, unchanged, and no other Voice Call: checked again after each wait. */
+    const stillOwn = (t: Target, install: Install, what: string): void => {
+        const now = classify(t);
 
-        await turnOff();
-
-        const aside = await mkdtemp(join(root, ASIDE_PREFIX));
-        const moved: string[] = [];
-
-        try {
-            // The module first: without it, the loader has nothing to load while the folder changes.
-            for (const name of [MODULE, FOLDER]) {
-                if (kindOf(join(root, name)) !== undefined) {
-                    await rename(join(root, name), join(aside, name));
-                    moved.push(name);
-                }
-            }
-
-            for (const name of [FOLDER, MODULE]) {
-                if (kindOf(join(stage, name)) !== undefined) {
-                    await rename(join(stage, name), join(root, name));
-                }
-            }
-        } catch (error) {
-            // Only names that were moved aside: what is in their place now is the new copy's, or nothing.
-            for (const name of [FOLDER, MODULE].filter((each) => moved.includes(each))) {
-                await rm(join(root, name), { recursive: true, force: true }).catch(() => {});
-                await rename(join(aside, name), join(root, name)).catch(() => {});
-            }
-
-            throw error;
-        } finally {
-            await rm(aside, { recursive: true, force: true }).catch(() => {});
+        if (now.kind !== "desktop" || now.install.commit !== install.commit) {
+            throw changedWhile(what);
         }
     };
 
     const refreshNow = async (): Promise<void> => {
-        await recover().catch((error: unknown) => console.error("voice-call recover:", error));
-        present = classify();
+        const t = target();
 
-        if (host.local().url === undefined) {
+        await recover(t).catch((error: unknown) => console.error("voice-call recover:", error));
+        present = classify(t);
+
+        if (t.url === undefined) {
             module = undefined;
         } else {
-            await api("/api/extensions").catch(() => {
+            await api(t, "/api/extensions").catch(() => {
                 module = undefined;
             });
         }
@@ -614,8 +805,11 @@ export function setUpVoiceCall(host: VoiceCallHost) {
         host.changed();
     };
 
-    /** One action at a time; its steps and its error show in the card. */
-    const act = async (name: string, work: (step: (text: string) => void) => Promise<void>): Promise<void> => {
+    /**
+     * One action at a time, on the target it starts with; its steps and its error show in the card. When it fails,
+     * recovery takes back what it began, at once.
+     */
+    const act = async (name: string, work: (t: Target, step: (text: string) => void) => Promise<void>): Promise<void> => {
         if (busy !== undefined) {
             throw new Error("Wait for the current step to end.");
         }
@@ -625,10 +819,24 @@ export function setUpVoiceCall(host: VoiceCallHost) {
         host.changed();
 
         try {
-            await recover();
-            await work((text) => {
-                busy = text;
-                host.changed();
+            await serial(async () => {
+                const t = target();
+
+                await recover(t);
+
+                if (entryOf(t).pending !== undefined) {
+                    throw new Error("An earlier install or removal of Voice Call did not end, and the app cannot prove the files it left are its own. Look in the extensions folder (Show folder).");
+                }
+
+                try {
+                    await work(t, (text) => {
+                        busy = text;
+                        host.changed();
+                    });
+                } catch (error) {
+                    await recover(t).catch((failure: unknown) => console.error("voice-call recover:", failure));
+                    throw error;
+                }
             });
         } catch (error) {
             message = (error as Error).message;
@@ -636,7 +844,7 @@ export function setUpVoiceCall(host: VoiceCallHost) {
             throw error;
         } finally {
             busy = undefined;
-            await refreshNow();
+            await serial(refreshNow);
         }
     };
 
@@ -670,15 +878,15 @@ export function setUpVoiceCall(host: VoiceCallHost) {
     };
 
     const install = (): Promise<void> =>
-        act("Checking…", async (step) => {
+        act("Checking…", async (t, step) => {
             checkPin(pin);
 
             const local = host.local();
-            const before = classify();
+            const before = classify(t);
 
             refuse(local, before);
 
-            if (local.url === undefined) {
+            if (t.url === undefined) {
                 throw new Error("Start Pi Pocket before downloading Voice Call.");
             }
 
@@ -690,46 +898,66 @@ export function setUpVoiceCall(host: VoiceCallHost) {
                 return;
             }
 
-            await mkdir(folder(), { recursive: true });
-
-            const stage = await mkdtemp(join(folder(), STAGE_PREFIX));
+            const what = "downloaded Voice Call";
+            const old = before.kind === "desktop" ? before.install : undefined;
             const next: Install = { commit: pin.commit, files: pin.files.map((file) => ({ name: file.name, sha256: file.sha256 })) };
+            const stage = ownFolder(t.root, STAGE_PREFIX);
+            const aside = old === undefined ? undefined : ownFolder(t.root, ASIDE_PREFIX);
 
-            try {
-                await fetchAll(stage, step);
-                step("Installing…");
+            await mkdir(t.root, { recursive: true });
+            // Recorded before anything is made: recovery then knows each folder and each copy by name and hash.
+            await saveEntry(t, {
+                ...(old === undefined ? {} : { current: old }),
+                pending: { action: old === undefined ? "install" : "update", stage, ...(aside === undefined ? {} : { aside }), next },
+            });
+            await mkdir(stage);
+            await fetchAll(stage, step);
+            step("Installing…");
+            sameTarget(t, what);
 
-                const now = classify();
-
-                if (now.kind !== before.kind || (now.kind === "desktop" && before.kind === "desktop" && now.install.commit !== before.install.commit)) {
-                    throw new Error("The extensions folder changed while the app downloaded Voice Call. Nothing was installed.");
+            if (old === undefined) {
+                if (classify(t).kind !== "none") {
+                    throw changedWhile(what);
                 }
 
-                // Recorded first, with the copy it replaces: an install that stops in the middle is put back (recover).
-                await saveRecord({ current: next, ...(now.kind === "desktop" ? { previous: now.install } : {}) });
+                // A module that does nothing holds the name while Pi Pocket turns it off.
+                await saveEntry(t, { pending: { action: "install", stage, next, placed: true } });
+                await writeFile(join(t.root, MODULE), PLACEHOLDER, { flag: "wx" });
+                await turnOff(t);
+                sameTarget(t, what);
 
-                try {
-                    if (now.kind === "none") {
-                        await placeNew(stage);
-                    } else {
-                        await replaceOwn(stage);
-                    }
-                } catch (error) {
-                    await saveRecord(now.kind === "desktop" ? { current: now.install } : undefined).catch(() => {});
-                    throw error;
+                if (!placeholderThere(t.root) || !othersFree(t.root) || kindOf(join(t.root, FOLDER)) !== undefined) {
+                    throw changedWhile(what);
                 }
-
-                await saveRecord({ current: next });
-            } finally {
-                await rm(stage, { recursive: true, force: true }).catch(() => {});
+            } else {
+                stillOwn(t, old, what);
+                await turnOff(t);
+                sameTarget(t, what);
+                stillOwn(t, old, what);
+                await moveAside(t, old, aside!, what);
             }
+
+            const pending = (published: boolean): Entry => ({
+                ...(old === undefined ? {} : { current: old }),
+                pending: { action: old === undefined ? "install" : "update", stage, ...(aside === undefined ? {} : { aside }), next, placed: true, published },
+            });
+
+            await saveEntry(t, pending(true));
+            await publish(t, stage, what, () => saveEntry(t, pending(false)));
+            await removeFolder(stage);
+
+            if (aside !== undefined && asideWithin(aside, old!)) {
+                await removeFolder(aside);
+            }
+
+            await saveEntry(t, { current: next });
         });
 
     /** Removes the app's own copy, off first. The speech engines the owner set up stay in `<data>/voice-call/`. */
     const remove = (): Promise<void> =>
-        act("Removing…", async () => {
+        act("Removing…", async (t) => {
             const local = host.local();
-            const now = classify();
+            const now = classify(t);
 
             refuse(local, now);
 
@@ -737,19 +965,27 @@ export function setUpVoiceCall(host: VoiceCallHost) {
                 return;
             }
 
-            if (local.url !== undefined) {
-                await turnOff();
+            const what = "removed Voice Call";
+            const aside = ownFolder(t.root, ASIDE_PREFIX);
+
+            await saveEntry(t, { current: now.install, pending: { action: "remove", aside } });
+
+            if (t.url !== undefined) {
+                await turnOff(t);
+                sameTarget(t, what);
             }
 
-            await rm(join(folder(), MODULE), { force: true });
-            await rm(join(folder(), FOLDER), { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
-            await saveRecord(undefined);
+            stillOwn(t, now.install, what);
+            await moveAside(t, now.install, aside, what);
+            await removeFolder(aside);
+            await saveEntry(t, {});
         });
 
     return {
         state(): VoiceCallState {
             const local = host.local();
             const there = present.kind !== "none";
+            const root = join(host.dataFolder(), "extensions");
 
             return {
                 server: host.settings().server.mode === "remote" ? "remote" : !local.installed ? "absent" : local.url === undefined ? "stopped" : "running",
@@ -762,7 +998,7 @@ export function setUpVoiceCall(host: VoiceCallHost) {
                 ...(tooOld() ? { tooOld: true } : {}),
                 ...(busy === undefined ? {} : { busy }),
                 ...(message === undefined ? {} : { message }),
-                folder: folder(),
+                folder: root,
                 page: sourcePage(pin),
                 command: remoteCommand(pin),
                 pin: { repo: pin.repo, commit: pin.commit, version: pin.version, minPocket: pin.minPocket, files: pin.files.length, bytes: pin.files.reduce((sum, file) => sum + file.size, 0) },
@@ -771,6 +1007,6 @@ export function setUpVoiceCall(host: VoiceCallHost) {
         install,
         remove,
         /** Look again at the folder and at Pi Pocket: when Settings opens, and when the server starts or stops. */
-        refresh: (): Promise<void> => (busy === undefined ? refreshNow() : Promise.resolve()),
+        refresh: (): Promise<void> => (busy === undefined ? serial(refreshNow) : Promise.resolve()),
     };
 }

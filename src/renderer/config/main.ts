@@ -1915,7 +1915,8 @@ function voiceCallAction(action: VoiceCallAction): void {
 
 function renderVoiceCall(next: ConfigState): void {
   const extension = next.voiceCall;
-  const remote = extension.server === "remote";
+  // The side chosen in Settings, as the rest of Server shows: not the server the window uses now.
+  const remote = next.viewing === "remote";
   const running = extension.server === "running";
   const busy = extension.busy !== undefined;
   const message = element("vc-message");
@@ -1970,7 +1971,9 @@ function renderVoiceCall(next: ConfigState): void {
   } else {
     status = "Not installed";
     detail =
-      extension.server === "absent"
+      extension.server === "remote"
+        ? "Download works only while the app uses the server on this computer. Use it on Home first."
+        : extension.server === "absent"
         ? "First, install Pi Pocket under This computer on Home."
         : extension.server === "stopped"
           ? "Start Pi Pocket before downloading Voice Call."
