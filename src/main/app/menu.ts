@@ -51,6 +51,7 @@ export function openSettingsOn(side: Side | undefined, section?: "dictation"): v
     state.gui?.updates?.settingsOpened();
     state.gui?.local?.settingsOpened();
     state.gui?.billionContext?.settingsOpened();
+    void state.gui?.voiceCall?.refresh();
 }
 
 /** Help → Open diagnostics log: the file the stall watchdog and the page events write (docs/settings.md, Diagnostics). */

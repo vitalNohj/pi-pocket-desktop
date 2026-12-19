@@ -17,6 +17,7 @@ import { setUpAnywhere } from "../dictation/anywhere";
 import { setUpDictationKey } from "../dictation/dictation-key";
 import { setUpPageMic } from "../dictation/page-mic";
 import { setUpBillionContext } from "../billion-context/billion-context";
+import { setUpVoiceCall } from "../voice-call/voice-call";
 import { setUpRunner } from "../runner/runner";
 import { setUpLocalServer } from "../local-server/local-server";
 import { LocalStopNotice } from "../connection/server-choice";
@@ -172,6 +173,7 @@ export async function start(): Promise<void> {
         anywhere: undefined,
         dictationKey: undefined,
         billionContext: undefined,
+        voiceCall: undefined,
         runner: undefined,
         signingIn: false,
         pageHang: new HangWatch((hung) => pageHangChanged(hung)),
@@ -277,10 +279,12 @@ export async function start(): Promise<void> {
         checkGitBash,
         ready: (url, loginPath) => {
             void appState.gui?.billionContext?.serverReady();
+            void appState.gui?.voiceCall?.refresh();
             localReady(url, loginPath);
         },
         down: (why) => {
             appState.gui?.billionContext?.serverDown();
+            void appState.gui?.voiceCall?.refresh();
             localDown(why);
         },
         restarted: () => {
@@ -305,6 +309,25 @@ export async function start(): Promise<void> {
             return { installed: local.installed(), url: local.state().status === "running" ? local.url() : undefined };
         },
         fetch: (url, headers = {}) => net.fetch(url, { headers: { "user-agent": `pi-pocket-desktop/${app.getVersion()}`, ...headers } }),
+        request: (url, init) => net.fetch(url, init),
+        changed: () => {
+            pushConfigState();
+        },
+    });
+
+    appState.gui.voiceCall = setUpVoiceCall({
+        home: join(app.getPath("userData"), "voice-call"),
+        settings: () => appState.gui!.settings,
+        // The running server's data folder, else the one its next start uses: never a path from the page.
+        dataFolder: () => appState.gui!.local!.dataFolder(),
+        local: () => {
+            const local = appState.gui!.local!;
+            const state = local.state();
+
+            return { installed: local.installed(), version: state.installed?.pocket, url: state.status === "running" ? local.url() : undefined };
+        },
+        // Fixed https addresses only, without the app's cookies, and a redirect fails the download.
+        fetch: (url, init) => net.fetch(url, { ...init, headers: { "user-agent": `pi-pocket-desktop/${app.getVersion()}` } }),
         request: (url, init) => net.fetch(url, init),
         changed: () => {
             pushConfigState();

@@ -78,6 +78,7 @@ Everything Pi Pocket does in a browser works the same here. The app adds what a 
 **Extensions**
 
 - **Billion context** (experimental): context compression for long conversations, installed and kept current for you.
+- **Voice Call** (experimental): talk with Pi by voice. The app downloads the pinned package, turned off.
 
 ## Install
 
@@ -216,6 +217,14 @@ Models, permissions per system, and the rest: [docs/dictation.md](docs/dictation
 conversations, in the Pi Pocket the app runs on this computer, and keeps it up to date. For another server, the card
 shows how to install it there. It is experimental and can still change. Details: [docs/billion-context.md](docs/billion-context.md).
 
+## Voice Call (experimental)
+
+**Desktop Settings → Server → Extensions → Voice Call** downloads [Voice Call](https://github.com/vitalNohj/pi-pocket-voice-call)
+into the Pi Pocket the app runs on this computer: the same pinned package as the extension gallery, each file checked
+against its SHA-256, and turned off. You turn it on in Pi Pocket. The app never uses the microphone or downloads speech
+engines, and it never replaces a copy it did not make. For another server, the card shows how to install it there.
+Details: [docs/voice-call.md](docs/voice-call.md).
+
 ## More
 
 - [The runner](docs/runner.md): linking, who decides on people, folders, and approvals, offline behaviour, and access.
@@ -225,6 +234,7 @@ shows how to install it there. It is experimental and can still change. Details:
 - [The window](docs/window.md): the title bar on each system, transparency, links, spell check, and downloads.
 - [Dictation](docs/dictation.md): speech models, the dictation key, and Dictate anywhere.
 - [Billion context](docs/billion-context.md): install, updates, and migration.
+- [Voice Call](docs/voice-call.md): what Download installs, copies the app leaves alone, and other servers.
 - [How the app talks to Pi Pocket](docs/bridge.md): the app bridge, and which Pi Pocket has it.
 
 ## Roadmap
