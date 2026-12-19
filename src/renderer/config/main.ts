@@ -1982,6 +1982,11 @@ function renderVoiceCall(next: ConfigState): void {
             : "Download the pinned package. It arrives off.";
   }
 
+  if (extension.unfinished !== undefined) {
+    status = "An earlier step did not end";
+    detail = `The app could not put Voice Call's files back, because a name is taken by a file it did not make. It keeps the old copy in ${extension.unfinished}. Move or remove the file in the way, then open Settings again.`;
+  }
+
   element("vc-status").textContent = extension.busy ?? status;
   element("vc-detail").textContent = detail;
   element("vc-install").textContent =
@@ -1990,12 +1995,14 @@ function renderVoiceCall(next: ConfigState): void {
     "vc-install",
     running &&
       extension.tooOld !== true &&
+      extension.unfinished === undefined &&
       (extension.present === "none" ||
         (extension.present === "desktop" && extension.updateAvailable)),
   );
   shown(
     "vc-remove",
-    extension.present === "desktop" &&
+    extension.unfinished === undefined &&
+      extension.present === "desktop" &&
       (running || extension.server === "stopped"),
   );
   element("vc-next").hidden = !(

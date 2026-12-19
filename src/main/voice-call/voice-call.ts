@@ -108,7 +108,7 @@ export function sourcePage(pin: VoiceCallPin): string {
 /**
  * For another server (Linux or macOS), run there: downloads the pinned files to a temporary folder in the extensions
  * folder, checks each SHA-256, and only then puts them in, with steps that never replace or nest into a name that is
- * taken (`mkdir` for a folder, `ln` for a file). It refuses when any Voice Call name is there, before the download and
+ * taken (`mkdir` for a folder, `link` for a file: both fail on any path that is there, a folder too). It refuses when any Voice Call name is there, before the download and
  * again before it puts the files in; a step that fails removes only what this run made.
  */
 export function remoteCommand(pin: VoiceCallPin): string {
@@ -117,7 +117,7 @@ export function remoteCommand(pin: VoiceCallPin): string {
     const base = fileUrl(pin, "").replace(/\/$/, "");
     const top = [...new Set(pin.files.map((file) => file.name.split("/")[0]!))].sort((a, b) => Number(a.endsWith(".ts")) - Number(b.endsWith(".ts")));
     const put = top
-        .map((name) => (pin.files.some((file) => file.name === name) ? `ln "$t/${name}" ${name}; ` : `mkdir ${name}; m="$m ${name}"; mv "$t/${name}/"* ${name}/; `))
+        .map((name) => (pin.files.some((file) => file.name === name) ? `link "$t/${name}" ${name}; ` : `mkdir ${name}; m="$m ${name}"; mv "$t/${name}/"* ${name}/; `))
         .join("");
 
     return (
@@ -346,6 +346,8 @@ export function setUpVoiceCall(host: VoiceCallHost) {
     let message: string | undefined;
     let present: Present = { kind: "none" };
     let module: ModuleInfo | undefined;
+    /** An earlier action that did not end, and where the old copy waits, when the app could not put it back. */
+    let unfinished: string | undefined;
     /** Every look at the folder and every change to it, one at a time. */
     let queue: Promise<unknown> = Promise.resolve();
 
@@ -794,6 +796,10 @@ export function setUpVoiceCall(host: VoiceCallHost) {
         await recover(t).catch((error: unknown) => console.error("voice-call recover:", error));
         present = classify(t);
 
+        const pending = entryOf(t).pending;
+
+        unfinished = pending === undefined ? undefined : recorded(t, pending.aside, ASIDE_PREFIX) && kindOf(pending.aside) === "folder" ? pending.aside : t.root;
+
         if (t.url === undefined) {
             module = undefined;
         } else {
@@ -998,6 +1004,7 @@ export function setUpVoiceCall(host: VoiceCallHost) {
                 ...(tooOld() ? { tooOld: true } : {}),
                 ...(busy === undefined ? {} : { busy }),
                 ...(message === undefined ? {} : { message }),
+                ...(unfinished === undefined ? {} : { unfinished }),
                 folder: root,
                 page: sourcePage(pin),
                 command: remoteCommand(pin),

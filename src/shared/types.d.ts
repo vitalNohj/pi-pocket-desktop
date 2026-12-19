@@ -340,6 +340,11 @@ export interface VoiceCallState {
     busy?: string;
     /** What went wrong last. */
     message?: string;
+    /**
+     * An earlier install, update, or removal did not end, and the app could not prove the files are its own: the folder
+     * where it keeps the old copy, else the drop-in folder. Download and Remove refuse until it ends.
+     */
+    unfinished?: string;
     /** Pi Pocket's drop-in folder on this computer. */
     folder: string;
     /** The source at the pinned commit, and the command that installs it on another server. */

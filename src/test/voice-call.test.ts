@@ -485,6 +485,7 @@ test("an update cut off midway puts the old copy back, over the new copy's files
     assert.equal(voice.state().commit, V1.pin.commit);
     assert.equal(voice.state().updateAvailable, true);
     assert.deepEqual(readEntry(w), { current: installOf(V1.pin) });
+    assert.equal(voice.state().unfinished, undefined);
 });
 
 test("an update cut off where a name is not free keeps the old copy aside, and Download says why", async () => {
@@ -509,6 +510,7 @@ test("an update cut off where a name is not free keeps the old copy aside, and D
     // The helper folder's name was free: it went back. The module waits aside, with the record.
     assert.deepEqual(readdirSync(aside), [MODULE]);
     assert.equal(readFileSync(join(w.extensions, FOLDER, "index.js"), "utf8"), V1.content.get(`${FOLDER}/index.js`));
+    assert.equal(voice.state().unfinished, aside);
     await assert.rejects(voice.install(), /did not end/);
     assert.equal(readFileSync(join(w.extensions, MODULE), "utf8"), "mine\n");
     assert.equal(existsSync(join(aside, MODULE)), true);
@@ -660,6 +662,15 @@ test("the remote command downloads, checks every SHA-256, and refuses an existin
     assert.deepEqual(readdirSync(join(home, ".pi-pocket", "extensions")), [FOLDER]);
     assert.deepEqual(readdirSync(join(home, ".pi-pocket", "extensions", FOLDER)), []);
     renameSync(join(bin, "curl-real"), join(bin, "curl"));
+
+    // A module name that turns into a folder at the last moment: link fails, and nothing goes inside it.
+    rmSync(join(home, ".pi-pocket", "extensions"), { recursive: true });
+    mkdirSync(join(home, ".pi-pocket", "extensions"));
+    writeFileSync(join(bin, "link"), `#!/bin/sh\nmkdir "$2"\nexec /usr/bin/link "$@"\n`, { mode: 0o755 });
+    assert.throws(run);
+    assert.deepEqual(readdirSync(join(home, ".pi-pocket", "extensions")), [MODULE]);
+    assert.deepEqual(readdirSync(join(home, ".pi-pocket", "extensions", MODULE)), []);
+    rmSync(join(bin, "link"));
 
     // A tampered file: refused, and nothing is installed.
     rmSync(join(home, ".pi-pocket", "extensions"), { recursive: true });

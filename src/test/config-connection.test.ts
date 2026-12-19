@@ -661,6 +661,12 @@ test("Voice Call: a downloaded copy is off with next steps; a gallery or other c
     assert.equal(screen.element("vc-install").textContent, "Update");
     assert.equal(screen.element("vc-next").hidden, true);
 
+    await screen.push({ viewing: "local", voiceCall: { ...base, server: "running", present: "other", taken: "voice-call.ts", unfinished: "/x/_voice-call.previous-1" } });
+    assert.equal(screen.element("vc-status").textContent, "An earlier step did not end");
+    assert.match(screen.element("vc-detail").textContent, /keeps the old copy in \/x\/_voice-call\.previous-1/);
+    assert.equal(screen.element("vc-install").hidden, true);
+    assert.equal(screen.element("vc-remove").hidden, true);
+
     await screen.push({ viewing: "local", voiceCall: { ...base, server: "running", present: "gallery" } });
     assert.equal(screen.element("vc-status").textContent, "Installed from the extension gallery");
     assert.equal(screen.element("vc-install").hidden, true);
