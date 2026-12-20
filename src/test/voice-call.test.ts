@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -734,7 +734,7 @@ test("an update cut off after its new module went in, with helpers edited since,
     assert.deepEqual(tree(aside), expected(V1.content));
 });
 
-test("a rollback cut off after it moved a module out checks it then: the update's goes, any other goes back", async () => {
+test("a rollback cut off after it moved a module out checks it then: the update's goes, any other stays where the card shows", async () => {
     for (const [text, kept] of [[V2.content.get(MODULE)!, false], ["mine\n", true]] as const) {
         const w = world(V1.pin, V1.content);
 
@@ -751,82 +751,25 @@ test("a rollback cut off after it moved a module out checks it then: the update'
         writeFileSync(join(w.extensions, FOLDER, "index.js"), "changed\n");
         mkdirSync(withdraw);
         writeFileSync(join(withdraw, MODULE), text);
+        // Someone else's file in the folder: it stays.
+        writeFileSync(join(withdraw, "note.txt"), "keep\n");
         setRecord(w, { current: installOf(V1.pin), pending: { action: "update", aside, withdraw, next: installOf(V2.pin), placed: true, published: true, folder: true } });
 
         const voice = setUpVoiceCall({ ...w.host, pin: V2.pin });
 
         await voice.refresh();
-        assert.equal(existsSync(withdraw), false);
-        assert.equal(existsSync(join(w.extensions, MODULE)), kept);
+        assert.equal(existsSync(join(w.extensions, MODULE)), false);
         assert.deepEqual(tree(aside), expected(V1.content));
 
         if (kept) {
-            assert.equal(readFileSync(join(w.extensions, MODULE), "utf8"), "mine\n");
+            // Not the update's: never copied or put back, and never deleted. The card shows where it is.
+            assert.equal(readFileSync(join(withdraw, MODULE), "utf8"), "mine\n");
+            assert.equal(voice.state().unfinished, withdraw);
         } else {
+            assert.deepEqual(readdirSync(withdraw), ["note.txt"]);
             assert.equal((readEntry(w)?.pending as { withdrawn?: boolean }).withdrawn, true);
         }
     }
-});
-
-test("a rollback never puts a module back over a taken name, nor deletes other files in its withdraw folder", async () => {
-    const w = world(V1.pin, V1.content);
-
-    await setUpVoiceCall(w.host).install();
-
-    const root = realpathSync(w.extensions);
-    const aside = join(root, "_voice-call.previous-x");
-    const withdraw = join(root, "_voice-call.withdrawn-x");
-
-    mkdirSync(aside);
-    renameSync(join(w.extensions, MODULE), join(aside, MODULE));
-    renameSync(join(w.extensions, FOLDER), join(aside, FOLDER));
-    mkdirSync(join(w.extensions, FOLDER));
-    writeFileSync(join(w.extensions, FOLDER, "index.js"), "changed\n");
-    mkdirSync(withdraw);
-    writeFileSync(join(withdraw, MODULE), "mine\n");
-    writeFileSync(join(w.extensions, MODULE), "theirs\n");
-    setRecord(w, { current: installOf(V1.pin), pending: { action: "update", aside, withdraw, next: installOf(V2.pin), placed: true, published: true, folder: true } });
-
-    const voice = setUpVoiceCall({ ...w.host, pin: V2.pin });
-
-    // The name is taken: both modules stay, and so does the record.
-    await voice.refresh();
-    assert.equal(readFileSync(join(w.extensions, MODULE), "utf8"), "theirs\n");
-    assert.equal(readFileSync(join(withdraw, MODULE), "utf8"), "mine\n");
-    assert.notEqual(readEntry(w)?.pending, undefined);
-
-    // Once the name is free, the moved module goes back; a file someone added to the folder stays.
-    rmSync(join(w.extensions, MODULE));
-    writeFileSync(join(withdraw, "note.txt"), "keep\n");
-    await voice.refresh();
-    assert.equal(readFileSync(join(w.extensions, MODULE), "utf8"), "mine\n");
-    assert.deepEqual(readdirSync(withdraw), ["note.txt"]);
-});
-
-test("a rollback cut off after it linked a module back ends next time, and does not take its own link for a conflict", async () => {
-    const w = world(V1.pin, V1.content);
-
-    await setUpVoiceCall(w.host).install();
-
-    const root = realpathSync(w.extensions);
-    const aside = join(root, "_voice-call.previous-x");
-    const withdraw = join(root, "_voice-call.withdrawn-x");
-
-    mkdirSync(aside);
-    renameSync(join(w.extensions, MODULE), join(aside, MODULE));
-    renameSync(join(w.extensions, FOLDER), join(aside, FOLDER));
-    mkdirSync(join(w.extensions, FOLDER));
-    writeFileSync(join(w.extensions, FOLDER, "index.js"), "changed\n");
-    mkdirSync(withdraw);
-    writeFileSync(join(withdraw, MODULE), "mine\n");
-    linkSync(join(withdraw, MODULE), join(w.extensions, MODULE));
-    setRecord(w, { current: installOf(V1.pin), pending: { action: "update", aside, withdraw, next: installOf(V2.pin), placed: true, published: true, folder: true } });
-
-    const voice = setUpVoiceCall({ ...w.host, pin: V2.pin });
-
-    await voice.refresh();
-    assert.equal(readFileSync(join(w.extensions, MODULE), "utf8"), "mine\n");
-    assert.equal(existsSync(withdraw), false);
 });
 
 test("recovery keeps the record of a first download whose helper folder holds a changed file", async () => {

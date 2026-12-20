@@ -8,8 +8,8 @@
  * A copy from the gallery, or one put there by hand, stays as it is.
  */
 import { createHash, randomBytes } from "node:crypto";
-import { constants, lstatSync, readFileSync, readdirSync, realpathSync } from "node:fs";
-import { copyFile, link, mkdir, rename, rm, rmdir, unlink, writeFile } from "node:fs/promises";
+import { lstatSync, readFileSync, readdirSync, realpathSync } from "node:fs";
+import { mkdir, rename, rm, rmdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { Settings, VoiceCallState } from "../../shared/types";
 import { compareVersions } from "../local-server/local-versions";
@@ -449,44 +449,6 @@ export function setUpVoiceCall(host: VoiceCallHost) {
     const recorded = (t: Target, path: string | undefined, prefix: string): path is string =>
         path !== undefined && dirname(path) === t.root && path.slice(t.root.length + 1).startsWith(prefix);
 
-    /** Whether `to` is already `from`: the same file (a link made before a stop), or a full copy of it. */
-    const sameFile = (from: string, to: string): boolean => {
-        try {
-            const a = lstatSync(from);
-            const b = lstatSync(to);
-
-            return (a.dev === b.dev && a.ino === b.ino) || (b.isFile() && a.size === b.size && readFileSync(from).equals(readFileSync(to)));
-        } catch {
-            return false;
-        }
-    };
-
-    /**
-     * Puts a file back under `to` only while that name is free, and replaces nothing: `link` fails on a taken name, and
-     * where a volume has no hard links, an exclusive copy does. A stop after the link or the copy is ended next time.
-     */
-    const putBack = async (from: string, to: string): Promise<boolean> => {
-        if (!sameFile(from, to)) {
-            try {
-                await link(from, to);
-            } catch (error) {
-                if ((error as NodeJS.ErrnoException).code === "EEXIST") {
-                    return false;
-                }
-
-                try {
-                    await copyFile(from, to, constants.COPYFILE_EXCL);
-                } catch {
-                    return false;
-                }
-            }
-        }
-
-        await unlink(from);
-
-        return true;
-    };
-
     /** Ends a withdraw folder: only the update's module, checked again there now, then the folder if nothing else is in it. */
     const endWithdraw = async (dir: string, next: Install | undefined): Promise<void> => {
         if (next !== undefined && partIs(dir, MODULE, next)) {
@@ -529,17 +491,16 @@ export function setUpVoiceCall(host: VoiceCallHost) {
         /** The update's new module is out for good: a module found under its name later is not the action's. */
         let withdrawn = pending.withdrawn === true;
 
-        // A module that a rollback moved out and did not check yet: the update's own is gone for good, else it goes back.
+        // A module that a rollback moved out and did not check yet: the update's own is gone for good. Any other file
+        // stays there, with the record, and the card shows the folder: the app never copies, links, or replaces it.
         if (recorded(t, pending.withdraw, WITHDRAW_PREFIX) && kindOf(pending.withdraw) === "folder") {
-            const moved = join(pending.withdraw, MODULE);
-
-            if (kindOf(moved) !== undefined && !withdrawn && pending.next !== undefined) {
-                if (partIs(pending.withdraw, MODULE, pending.next)) {
-                    await saveEntry(t, { ...entry, pending: { ...pending, withdrawn: true } });
-                    withdrawn = true;
-                } else if (!(await putBack(moved, join(root, MODULE)))) {
+            if (kindOf(join(pending.withdraw, MODULE)) !== undefined && !withdrawn) {
+                if (pending.next === undefined || !partIs(pending.withdraw, MODULE, pending.next)) {
                     return;
                 }
+
+                await saveEntry(t, { ...entry, pending: { ...pending, withdrawn: true } });
+                withdrawn = true;
             }
 
             await endWithdraw(pending.withdraw, pending.next);
@@ -658,13 +619,8 @@ export function setUpVoiceCall(host: VoiceCallHost) {
                         await rename(join(root, MODULE), join(withdraw, MODULE));
 
                         if (!partIs(withdraw, MODULE, next!)) {
-                            // Not the update's: back under its name, unless a module took the name meanwhile.
-                            if (!(await putBack(join(withdraw, MODULE), join(root, MODULE)))) {
-                                return;
-                            }
-
-                            await endWithdraw(withdraw, undefined);
-                            continue;
+                            // Not the update's (it changed in between): it stays there, with the record, for the card.
+                            return;
                         }
 
                         // Then recorded: if the owner puts a module back later, even the same one, it stays.
@@ -978,7 +934,16 @@ export function setUpVoiceCall(host: VoiceCallHost) {
         unfinished =
             pending === undefined
                 ? undefined
-                : { key: t.key, path: recorded(t, pending.aside, ASIDE_PREFIX) && kindOf(pending.aside) === "folder" ? pending.aside : t.root };
+                : {
+                      key: t.key,
+                      // Where the owner finds what the app kept: a module it moved out, the old copy, or the drop-in folder.
+                      path:
+                          recorded(t, pending.withdraw, WITHDRAW_PREFIX) && kindOf(join(pending.withdraw, MODULE)) !== undefined
+                              ? pending.withdraw
+                              : recorded(t, pending.aside, ASIDE_PREFIX) && kindOf(pending.aside) === "folder"
+                                ? pending.aside
+                                : t.root,
+                  };
 
         if (t.url === undefined) {
             module = undefined;
