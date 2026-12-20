@@ -8,8 +8,8 @@
  * A copy from the gallery, or one put there by hand, stays as it is.
  */
 import { createHash, randomBytes } from "node:crypto";
-import { lstatSync, readFileSync, readdirSync, realpathSync } from "node:fs";
-import { link, mkdir, rename, rm, rmdir, unlink, writeFile } from "node:fs/promises";
+import { constants, lstatSync, readFileSync, readdirSync, realpathSync } from "node:fs";
+import { copyFile, link, mkdir, rename, rm, rmdir, unlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { Settings, VoiceCallState } from "../../shared/types";
 import { compareVersions } from "../local-server/local-versions";
@@ -449,12 +449,37 @@ export function setUpVoiceCall(host: VoiceCallHost) {
     const recorded = (t: Target, path: string | undefined, prefix: string): path is string =>
         path !== undefined && dirname(path) === t.root && path.slice(t.root.length + 1).startsWith(prefix);
 
-    /** Puts a file back under `to` only while that name is free: `link` fails on a taken name, and replaces nothing. */
-    const putBack = async (from: string, to: string): Promise<boolean> => {
+    /** Whether `to` is already `from`: the same file (a link made before a stop), or a full copy of it. */
+    const sameFile = (from: string, to: string): boolean => {
         try {
-            await link(from, to);
+            const a = lstatSync(from);
+            const b = lstatSync(to);
+
+            return (a.dev === b.dev && a.ino === b.ino) || (b.isFile() && a.size === b.size && readFileSync(from).equals(readFileSync(to)));
         } catch {
             return false;
+        }
+    };
+
+    /**
+     * Puts a file back under `to` only while that name is free, and replaces nothing: `link` fails on a taken name, and
+     * where a volume has no hard links, an exclusive copy does. A stop after the link or the copy is ended next time.
+     */
+    const putBack = async (from: string, to: string): Promise<boolean> => {
+        if (!sameFile(from, to)) {
+            try {
+                await link(from, to);
+            } catch (error) {
+                if ((error as NodeJS.ErrnoException).code === "EEXIST") {
+                    return false;
+                }
+
+                try {
+                    await copyFile(from, to, constants.COPYFILE_EXCL);
+                } catch {
+                    return false;
+                }
+            }
         }
 
         await unlink(from);

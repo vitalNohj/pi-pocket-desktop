@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -801,6 +801,32 @@ test("a rollback never puts a module back over a taken name, nor deletes other f
     await voice.refresh();
     assert.equal(readFileSync(join(w.extensions, MODULE), "utf8"), "mine\n");
     assert.deepEqual(readdirSync(withdraw), ["note.txt"]);
+});
+
+test("a rollback cut off after it linked a module back ends next time, and does not take its own link for a conflict", async () => {
+    const w = world(V1.pin, V1.content);
+
+    await setUpVoiceCall(w.host).install();
+
+    const root = realpathSync(w.extensions);
+    const aside = join(root, "_voice-call.previous-x");
+    const withdraw = join(root, "_voice-call.withdrawn-x");
+
+    mkdirSync(aside);
+    renameSync(join(w.extensions, MODULE), join(aside, MODULE));
+    renameSync(join(w.extensions, FOLDER), join(aside, FOLDER));
+    mkdirSync(join(w.extensions, FOLDER));
+    writeFileSync(join(w.extensions, FOLDER, "index.js"), "changed\n");
+    mkdirSync(withdraw);
+    writeFileSync(join(withdraw, MODULE), "mine\n");
+    linkSync(join(withdraw, MODULE), join(w.extensions, MODULE));
+    setRecord(w, { current: installOf(V1.pin), pending: { action: "update", aside, withdraw, next: installOf(V2.pin), placed: true, published: true, folder: true } });
+
+    const voice = setUpVoiceCall({ ...w.host, pin: V2.pin });
+
+    await voice.refresh();
+    assert.equal(readFileSync(join(w.extensions, MODULE), "utf8"), "mine\n");
+    assert.equal(existsSync(withdraw), false);
 });
 
 test("recovery keeps the record of a first download whose helper folder holds a changed file", async () => {
