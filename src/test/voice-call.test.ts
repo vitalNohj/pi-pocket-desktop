@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -386,8 +386,8 @@ function setRecord(w: World, entry: unknown): void {
     writeFileSync(join(w.home, "installs.json"), JSON.stringify({ version: 1, installs: { [realpathSync(w.data)]: entry } }));
 }
 
-function readEntry(w: World): unknown {
-    return (JSON.parse(readFileSync(join(w.home, "installs.json"), "utf8")) as { installs: Record<string, unknown> }).installs[realpathSync(w.data)];
+function readEntry(w: World): { pending?: unknown } | undefined {
+    return (JSON.parse(readFileSync(join(w.home, "installs.json"), "utf8")) as { installs: Record<string, { pending?: unknown }> }).installs[realpathSync(w.data)];
 }
 
 /** Runs `during` while Pi Pocket handles the request that turns Voice Call off. */
@@ -449,7 +449,7 @@ test("a first install cut off while its files went in takes back only its checke
     mkdirSync(join(w.extensions, FOLDER));
     writeFileSync(join(w.extensions, FOLDER, "index.js"), V1.content.get(`${FOLDER}/index.js`)!);
     writeFileSync(join(w.extensions, MODULE), PLACEHOLDER_TEXT);
-    setRecord(w, { pending: { action: "install", next: installOf(V1.pin), placed: true, published: true } });
+    setRecord(w, { pending: { action: "install", next: installOf(V1.pin), placed: true, published: true, folder: true } });
     await setUpVoiceCall(w.host).refresh();
     assert.deepEqual(readdirSync(w.extensions), []);
 
@@ -475,7 +475,7 @@ test("an update cut off midway puts the old copy back, over the new copy's files
     renameSync(join(w.extensions, FOLDER), join(aside, FOLDER));
     mkdirSync(join(w.extensions, FOLDER));
     writeFileSync(join(w.extensions, FOLDER, "index.js"), V2.content.get(`${FOLDER}/index.js`)!);
-    setRecord(w, { current: installOf(V1.pin), pending: { action: "update", aside, next: installOf(V2.pin), placed: true, published: true } });
+    setRecord(w, { current: installOf(V1.pin), pending: { action: "update", aside, next: installOf(V2.pin), placed: true, published: true, folder: true } });
 
     const voice = setUpVoiceCall({ ...w.host, pin: V2.pin });
 
@@ -500,7 +500,7 @@ test("an update cut off where a name is not free keeps the old copy aside, and D
     renameSync(join(w.extensions, FOLDER), join(aside, FOLDER));
     // Someone's own module took the name: it is not the new copy's, so the old one cannot go back over it.
     writeFileSync(join(w.extensions, MODULE), "mine\n");
-    setRecord(w, { current: installOf(V1.pin), pending: { action: "update", aside, next: installOf(V2.pin), placed: true, published: true } });
+    setRecord(w, { current: installOf(V1.pin), pending: { action: "update", aside, next: installOf(V2.pin), placed: true, published: true, folder: true } });
 
     const voice = setUpVoiceCall({ ...w.host, pin: V2.pin });
 
@@ -634,7 +634,7 @@ test("an update cut off after it put in helpers that the old copy did not have t
     renameSync(join(w.extensions, MODULE), join(aside, MODULE));
     mkdirSync(join(w.extensions, FOLDER));
     writeFileSync(join(w.extensions, FOLDER, "index.js"), V2.content.get(`${FOLDER}/index.js`)!);
-    setRecord(w, { current: installOf(OLD.pin), pending: { action: "update", aside, next: installOf(V2.pin), placed: true, published: true } });
+    setRecord(w, { current: installOf(OLD.pin), pending: { action: "update", aside, next: installOf(V2.pin), placed: true, published: true, folder: true } });
 
     const voice = setUpVoiceCall({ ...w.host, pin: V2.pin });
 
@@ -642,6 +642,51 @@ test("an update cut off after it put in helpers that the old copy did not have t
     assert.deepEqual(tree(w.extensions), expected(OLD.content));
     assert.equal(voice.state().present, "desktop");
     assert.equal(voice.state().updateAvailable, true);
+});
+
+test("an update cut off before it made the helper folder never deletes one found there", async () => {
+    const OLD = makePin({ [MODULE]: "export default function () { /* module only */ }\n" }, "c".repeat(40));
+    const w = world(OLD.pin, OLD.content);
+
+    await setUpVoiceCall(w.host).install();
+
+    const aside = join(realpathSync(w.extensions), "_voice-call.previous-x");
+
+    // The old module went aside; then someone else's folder, empty folders only, took the helper name.
+    mkdirSync(aside);
+    renameSync(join(w.extensions, MODULE), join(aside, MODULE));
+    mkdirSync(join(w.extensions, FOLDER, "inner"), { recursive: true });
+    setRecord(w, { current: installOf(OLD.pin), pending: { action: "update", aside, next: installOf(V2.pin), placed: true, published: true } });
+
+    const voice = setUpVoiceCall({ ...w.host, pin: V2.pin });
+
+    await voice.refresh();
+    assert.equal(statSync(join(w.extensions, FOLDER, "inner")).isDirectory(), true);
+    assert.equal(readFileSync(join(w.extensions, MODULE), "utf8"), OLD.content.get(MODULE));
+    // The record stays, and the card says so.
+    assert.notEqual(readEntry(w)?.pending, undefined);
+    assert.equal(voice.state().unfinished, realpathSync(w.extensions));
+});
+
+test("recovery keeps the record of a first download whose helper folder holds a changed file", async () => {
+    const w = world(V1.pin, V1.content);
+
+    mkdirSync(join(w.extensions, FOLDER), { recursive: true });
+    writeFileSync(join(w.extensions, FOLDER, "index.js"), "changed\n");
+    setRecord(w, { pending: { action: "install", next: installOf(V1.pin), placed: true, published: true, folder: true } });
+
+    const voice = setUpVoiceCall(w.host);
+
+    await voice.refresh();
+    assert.equal(readFileSync(join(w.extensions, FOLDER, "index.js"), "utf8"), "changed\n");
+    assert.notEqual(readEntry(w)?.pending, undefined);
+    assert.equal(voice.state().unfinished, realpathSync(w.extensions));
+
+    // Once the owner deletes it, the record ends.
+    rmSync(join(w.extensions, FOLDER), { recursive: true });
+    await voice.refresh();
+    assert.equal(readEntry(w), undefined);
+    assert.equal(voice.state().unfinished, undefined);
 });
 
 test("a staged file changed after its check is never put in place", async () => {

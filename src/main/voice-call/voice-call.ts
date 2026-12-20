@@ -177,6 +177,8 @@ interface Pending {
     placed?: boolean;
     /** The checked files started to go under Voice Call's names. */
     published?: boolean;
+    /** The action made the helper folder itself (recorded only once `mkdir` made it): only then may recovery delete it. */
+    folder?: boolean;
 }
 
 /** What the app has in one data folder: its copy, and the action under way there. */
@@ -475,9 +477,22 @@ export function setUpVoiceCall(host: VoiceCallHost) {
         const aside = recorded(t, pending.aside, ASIDE_PREFIX) ? pending.aside : undefined;
         const next = pending.next;
         const old = entry.current;
-        /** A part under Voice Call's names that the action put there: the new copy's files, and no gallery copy beside them. */
+        /**
+         * A part under Voice Call's names that the action put there: the new copy's files, and no gallery copy beside
+         * them. The helper folder only when the action recorded that it made it.
+         */
         const published = (name: string): boolean =>
-            pending.published === true && next !== undefined && kindOf(join(root, GALLERY_SIDECAR)) === undefined && partWithin(root, name, next);
+            pending.published === true &&
+            (name !== FOLDER || pending.folder === true) &&
+            next !== undefined &&
+            kindOf(join(root, GALLERY_SIDECAR)) === undefined &&
+            partWithin(root, name, next);
+        /**
+         * A helper folder that recovery cannot take back, yet may be the action's: it made it but a file there changed,
+         * or it stopped before it could record that it made it. It stays, and so does the record, for the card to show.
+         */
+        const helpersLeft = (): boolean =>
+            pending.published === true && kindOf(join(root, FOLDER)) !== undefined && !partIs(root, FOLDER, old ?? { commit: "", files: [] }) && !published(FOLDER);
 
         // The new copy is in place: the install or the update ended, all but its record.
         if (pending.action !== "remove" && pending.published === true && next !== undefined && copyIs(root, next) && othersFree(root)) {
@@ -498,6 +513,10 @@ export function setUpVoiceCall(host: VoiceCallHost) {
 
             if (pending.placed === true && (placeholderThere(root) || (kindOf(join(root, MODULE)) !== undefined && published(MODULE)))) {
                 await rm(join(root, MODULE), { force: true });
+            }
+
+            if (helpersLeft()) {
+                return;
             }
 
             await saveEntry(t, {});
@@ -581,8 +600,13 @@ export function setUpVoiceCall(host: VoiceCallHost) {
             }
         }
 
+        // Empty here: what was aside went back.
         if (aside !== undefined) {
             await removeFolder(aside);
+        }
+
+        if (helpersLeft()) {
+            return;
         }
 
         await saveEntry(t, old === undefined ? {} : { current: old });
@@ -761,7 +785,14 @@ export function setUpVoiceCall(host: VoiceCallHost) {
      * Puts the checked files in, under names that are free: the helper folder is made new (`mkdir` fails on a taken
      * name, so nothing is replaced or nested), and the module goes last, once its own name is free or the placeholder.
      */
-    const publish = async (t: Target, stage: string, next: Install, what: string, unpublish: () => Promise<void>): Promise<void> => {
+    const publish = async (
+        t: Target,
+        stage: string,
+        next: Install,
+        what: string,
+        unpublish: () => Promise<void>,
+        madeFolder: () => Promise<void>,
+    ): Promise<void> => {
         // The staged files are checked again before any goes in: one changed since its download stops it here.
         if (!copyIs(stage, next)) {
             await unpublish();
@@ -776,6 +807,9 @@ export function setUpVoiceCall(host: VoiceCallHost) {
                 await unpublish();
                 throw changedWhile(what);
             }
+
+            // The evidence that the folder is the app's own, before anything goes into it.
+            await madeFolder();
 
             for (const name of readdirSync(join(stage, FOLDER))) {
                 await rename(join(stage, FOLDER, name), join(t.root, FOLDER, name));
@@ -986,13 +1020,28 @@ export function setUpVoiceCall(host: VoiceCallHost) {
                 await moveAside(t, old, aside!, what);
             }
 
-            const pending = (published: boolean): Entry => ({
+            const pending = (published: boolean, folder = false): Entry => ({
                 ...(old === undefined ? {} : { current: old }),
-                pending: { action: old === undefined ? "install" : "update", stage, ...(aside === undefined ? {} : { aside }), next, placed: true, published },
+                pending: {
+                    action: old === undefined ? "install" : "update",
+                    stage,
+                    ...(aside === undefined ? {} : { aside }),
+                    next,
+                    placed: true,
+                    published,
+                    ...(folder ? { folder } : {}),
+                },
             });
 
             await saveEntry(t, pending(true));
-            await publish(t, stage, next, what, () => saveEntry(t, pending(false)));
+            await publish(
+                t,
+                stage,
+                next,
+                what,
+                () => saveEntry(t, pending(false)),
+                () => saveEntry(t, pending(true, true)),
+            );
             await removeFolder(stage);
 
             if (aside !== undefined && asideWithin(aside, old!)) {
