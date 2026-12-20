@@ -604,6 +604,101 @@ test("Download stops when Pi Pocket's data folder or server changes during the d
     }
 });
 
+test("Remove acts only on the copy and the data folder that the owner confirmed", async () => {
+    const w = world(V1.pin, V1.content);
+    const voice = setUpVoiceCall(w.host);
+
+    await voice.install();
+
+    const confirmed = voice.removal();
+
+    assert.equal(confirmed?.commit, V1.pin.commit);
+
+    // The data folder changed while the dialog was open: nothing is removed.
+    await assert.rejects(voice.remove({ ...confirmed!, key: "/another/data" }), /changed while you confirmed/);
+    assert.deepEqual(tree(w.extensions), expected(V1.content));
+    await voice.remove(confirmed);
+    assert.deepEqual(readdirSync(w.extensions), []);
+    assert.equal(voice.removal(), undefined);
+});
+
+test("an update cut off after it put in helpers that the old copy did not have takes them out again", async () => {
+    const OLD = makePin({ [MODULE]: "export default function () { /* module only */ }\n" }, "c".repeat(40));
+    const w = world(OLD.pin, OLD.content);
+
+    await setUpVoiceCall(w.host).install();
+
+    const aside = join(realpathSync(w.extensions), "_voice-call.previous-x");
+
+    mkdirSync(aside);
+    renameSync(join(w.extensions, MODULE), join(aside, MODULE));
+    mkdirSync(join(w.extensions, FOLDER));
+    writeFileSync(join(w.extensions, FOLDER, "index.js"), V2.content.get(`${FOLDER}/index.js`)!);
+    setRecord(w, { current: installOf(OLD.pin), pending: { action: "update", aside, next: installOf(V2.pin), placed: true, published: true } });
+
+    const voice = setUpVoiceCall({ ...w.host, pin: V2.pin });
+
+    await voice.refresh();
+    assert.deepEqual(tree(w.extensions), expected(OLD.content));
+    assert.equal(voice.state().present, "desktop");
+    assert.equal(voice.state().updateAvailable, true);
+});
+
+test("a staged file changed after its check is never put in place", async () => {
+    const w = world(V1.pin, V1.content);
+    const request = w.host.request;
+
+    // While Pi Pocket turns the placeholder off, a staged helper changes.
+    w.host.request = async (url, init) => {
+        if (init.method === "POST") {
+            const stage = readdirSync(w.extensions).find((name) => name.startsWith("_voice-call.download-"))!;
+
+            writeFileSync(join(w.extensions, stage, FOLDER, "index.js"), "changed\n");
+        }
+
+        return request(url, init);
+    };
+
+    const voice = setUpVoiceCall(w.host);
+
+    await assert.rejects(voice.install(), /changed while the app downloaded Voice Call/);
+    assert.deepEqual(readdirSync(w.extensions), []);
+    assert.equal(readEntry(w), undefined);
+});
+
+test("a file of another size is not read to check its hash", async () => {
+    const w = world(V1.pin, V1.content);
+    const voice = setUpVoiceCall(w.host);
+
+    await voice.install();
+    writeFileSync(join(w.extensions, FOLDER, "index.js"), Buffer.alloc(9 * 1024 * 1024));
+    await voice.refresh();
+    assert.equal(voice.state().present, "other");
+    assert.equal(voice.state().edited, true);
+});
+
+test("the warning about an earlier step shows only for its own data folder", async () => {
+    const w = world(V1.pin, V1.content);
+    const aside = join(realpathSync(w.extensions), "_voice-call.previous-x");
+
+    mkdirSync(aside);
+    writeFileSync(join(aside, MODULE), V1.content.get(MODULE)!);
+    writeFileSync(join(w.extensions, MODULE), "mine\n");
+    setRecord(w, { current: installOf(V1.pin), pending: { action: "update", aside, next: installOf(V2.pin), placed: true, published: true } });
+
+    const other = mkdtempSync(join(tmpdir(), "vc-other-"));
+    let data = w.data;
+
+    w.host.dataFolder = () => data;
+
+    const voice = setUpVoiceCall(w.host);
+
+    await voice.refresh();
+    assert.equal(voice.state().unfinished, aside);
+    data = other;
+    assert.equal(voice.state().unfinished, undefined);
+});
+
 test("a refresh while an action runs waits for it: recovery never takes the folders of an install under way", async () => {
     const w = world(V1.pin, V1.content);
     const voice = setUpVoiceCall(w.host);

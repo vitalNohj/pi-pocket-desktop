@@ -154,10 +154,10 @@ export interface VoiceCallHost {
     pin?: VoiceCallPin;
 }
 
-/** What the app downloaded into one data folder: the commit, and each file's hash. */
+/** What the app downloaded into one data folder: the commit, and each file's hash and size (records before sizes have none). */
 export interface Install {
     commit: string;
-    files: { name: string; sha256: string }[];
+    files: { name: string; sha256: string; size?: number }[];
 }
 
 /**
@@ -268,9 +268,20 @@ function folderIs(root: string, install: Install): boolean {
     return listed !== undefined && listed.length === names.size && listed.every((name) => names.has(name)) && helpers.every((file) => hashIs(root, file));
 }
 
-function hashIs(root: string, file: { name: string; sha256: string }): boolean {
+/** A file larger than this is never the app's: it is not read, so a look at the folder stays quick. */
+const MAX_FILE = 8 * 1024 * 1024;
+
+function hashIs(root: string, file: { name: string; sha256: string; size?: number }): boolean {
     try {
-        return sha256(readFileSync(join(root, ...file.name.split("/")))) === file.sha256;
+        const path = join(root, ...file.name.split("/"));
+        const size = lstatSync(path).size;
+
+        // The size first: a file of another size is not read at all.
+        if (size > MAX_FILE || (file.size !== undefined && size !== file.size)) {
+            return false;
+        }
+
+        return sha256(readFileSync(path)) === file.sha256;
     } catch {
         return false;
     }
@@ -347,7 +358,7 @@ export function setUpVoiceCall(host: VoiceCallHost) {
     let present: Present = { kind: "none" };
     let module: ModuleInfo | undefined;
     /** An earlier action that did not end, and where the old copy waits, when the app could not put it back. */
-    let unfinished: string | undefined;
+    let unfinished: { key: string; path: string } | undefined;
     /** Every look at the folder and every change to it, one at a time. */
     let queue: Promise<unknown> = Promise.resolve();
 
@@ -557,6 +568,19 @@ export function setUpVoiceCall(host: VoiceCallHost) {
             }
         }
 
+        // A part the old copy did not have (no helper folder), put in by the update: it goes.
+        if (old !== undefined) {
+            for (const name of [FOLDER, MODULE]) {
+                if (kindOf(join(root, name)) !== undefined && !partIs(root, name, old) && (aside === undefined || kindOf(join(aside, name)) === undefined) && published(name)) {
+                    if (name === MODULE ? old.files.some((file) => file.name === MODULE) : old.files.some((file) => file.name.startsWith(`${FOLDER}/`))) {
+                        continue;
+                    }
+
+                    await rm(join(root, name), { recursive: true, force: true });
+                }
+            }
+        }
+
         if (aside !== undefined) {
             await removeFolder(aside);
         }
@@ -737,7 +761,13 @@ export function setUpVoiceCall(host: VoiceCallHost) {
      * Puts the checked files in, under names that are free: the helper folder is made new (`mkdir` fails on a taken
      * name, so nothing is replaced or nested), and the module goes last, once its own name is free or the placeholder.
      */
-    const publish = async (t: Target, stage: string, what: string, unpublish: () => Promise<void>): Promise<void> => {
+    const publish = async (t: Target, stage: string, next: Install, what: string, unpublish: () => Promise<void>): Promise<void> => {
+        // The staged files are checked again before any goes in: one changed since its download stops it here.
+        if (!copyIs(stage, next)) {
+            await unpublish();
+            throw changedWhile(what);
+        }
+
         if (kindOf(join(stage, FOLDER)) !== undefined) {
             try {
                 await mkdir(join(t.root, FOLDER));
@@ -752,11 +782,21 @@ export function setUpVoiceCall(host: VoiceCallHost) {
             }
         }
 
+        // And again where they are now, the module last: a file changed in between is never loaded (Voice Call is
+        // off, the module goes in only after its helpers check, and recovery takes out a module that does not check).
+        if (!partIs(t.root, FOLDER, next) || !partIs(stage, MODULE, next)) {
+            throw changedWhile(what);
+        }
+
         if (!othersFree(t.root) || (kindOf(join(t.root, MODULE)) !== undefined && !placeholderThere(t.root))) {
             throw changedWhile(what);
         }
 
         await rename(join(stage, MODULE), join(t.root, MODULE));
+
+        if (!copyIs(t.root, next)) {
+            throw changedWhile(what);
+        }
     };
 
     /** Moves the app's own copy into `aside`, and checks there that it is still exactly that copy; else puts it back. */
@@ -798,7 +838,10 @@ export function setUpVoiceCall(host: VoiceCallHost) {
 
         const pending = entryOf(t).pending;
 
-        unfinished = pending === undefined ? undefined : recorded(t, pending.aside, ASIDE_PREFIX) && kindOf(pending.aside) === "folder" ? pending.aside : t.root;
+        unfinished =
+            pending === undefined
+                ? undefined
+                : { key: t.key, path: recorded(t, pending.aside, ASIDE_PREFIX) && kindOf(pending.aside) === "folder" ? pending.aside : t.root };
 
         if (t.url === undefined) {
             module = undefined;
@@ -906,7 +949,7 @@ export function setUpVoiceCall(host: VoiceCallHost) {
 
             const what = "downloaded Voice Call";
             const old = before.kind === "desktop" ? before.install : undefined;
-            const next: Install = { commit: pin.commit, files: pin.files.map((file) => ({ name: file.name, sha256: file.sha256 })) };
+            const next: Install = { commit: pin.commit, files: pin.files.map((file) => ({ name: file.name, sha256: file.sha256, size: file.size })) };
             const stage = ownFolder(t.root, STAGE_PREFIX);
             const aside = old === undefined ? undefined : ownFolder(t.root, ASIDE_PREFIX);
 
@@ -949,7 +992,7 @@ export function setUpVoiceCall(host: VoiceCallHost) {
             });
 
             await saveEntry(t, pending(true));
-            await publish(t, stage, what, () => saveEntry(t, pending(false)));
+            await publish(t, stage, next, what, () => saveEntry(t, pending(false)));
             await removeFolder(stage);
 
             if (aside !== undefined && asideWithin(aside, old!)) {
@@ -960,7 +1003,16 @@ export function setUpVoiceCall(host: VoiceCallHost) {
         });
 
     /** Removes the app's own copy, off first. The speech engines the owner set up stay in `<data>/voice-call/`. */
-    const remove = (): Promise<void> =>
+    /** What Remove would remove now: the data folder and the copy, for the owner to confirm. */
+    const removal = (): { key: string; commit: string } | undefined => {
+        const t = target();
+        const now = classify(t);
+
+        return now.kind === "desktop" ? { key: t.key, commit: now.install.commit } : undefined;
+    };
+
+    /** With `confirmed`, removes only that copy in that data folder: if Pi Pocket changed while the owner read the dialog, nothing. */
+    const remove = (confirmed?: { key: string; commit: string }): Promise<void> =>
         act("Removing…", async (t) => {
             const local = host.local();
             const now = classify(t);
@@ -969,6 +1021,10 @@ export function setUpVoiceCall(host: VoiceCallHost) {
 
             if (now.kind !== "desktop") {
                 return;
+            }
+
+            if (confirmed !== undefined && (confirmed.key !== t.key || confirmed.commit !== now.install.commit)) {
+                throw new Error("Pi Pocket's data folder or its Voice Call changed while you confirmed. Nothing was removed.");
             }
 
             const what = "removed Voice Call";
@@ -1004,7 +1060,8 @@ export function setUpVoiceCall(host: VoiceCallHost) {
                 ...(tooOld() ? { tooOld: true } : {}),
                 ...(busy === undefined ? {} : { busy }),
                 ...(message === undefined ? {} : { message }),
-                ...(unfinished === undefined ? {} : { unfinished }),
+                // Only for the data folder it was found in: another folder gets its own look.
+                ...(unfinished !== undefined && unfinished.key === realKey(host.dataFolder()) ? { unfinished: unfinished.path } : {}),
                 folder: root,
                 page: sourcePage(pin),
                 command: remoteCommand(pin),
@@ -1013,6 +1070,7 @@ export function setUpVoiceCall(host: VoiceCallHost) {
         },
         install,
         remove,
+        removal,
         /** Look again at the folder and at Pi Pocket: when Settings opens, and when the server starts or stops. */
         refresh: (): Promise<void> => (busy === undefined ? serial(refreshNow) : Promise.resolve()),
     };

@@ -26,7 +26,10 @@ export async function voiceCallAction(action: VoiceCallAction): Promise<void> {
             // Look at the folder now. Not the app's own copy: refused at once, with the reason in the card, and nothing to confirm.
             await extension.refresh();
 
-            if (extension.state().present !== "desktop") {
+            // The copy and the data folder that the owner confirms; Remove acts on nothing else.
+            const confirmed = extension.removal();
+
+            if (confirmed === undefined) {
                 await extension.remove();
                 break;
             }
@@ -41,7 +44,7 @@ export async function voiceCallAction(action: VoiceCallAction): Promise<void> {
             });
 
             if (response === 0) {
-                await extension.remove();
+                await extension.remove(confirmed);
             }
 
             break;

@@ -14,7 +14,8 @@ function action(response = 0, present = "desktop") {
     const dialogs: { message: string; buttons: string[]; cancelId: number }[] = [];
     const extension = {
         install: async () => { calls.push("install"); },
-        remove: async () => { calls.push("remove"); },
+        remove: async (confirmed?: { key: string; commit: string }) => { calls.push(confirmed === undefined ? "remove" : `remove ${confirmed.commit}`); },
+        removal: () => (present === "desktop" ? { key: "/data", commit: "abc" } : undefined),
         refresh: async () => { calls.push("refresh"); },
         state: () => ({ present, folder: "/data/extensions", page: "https://github.com/vitalNohj/pi-pocket-voice-call/tree/abc" }),
     };
@@ -127,7 +128,8 @@ test("Remove asks first, with Cancel as the default, and removes only on Remove"
     const confirmed = action(0);
 
     await confirmed.run("remove");
-    assert.deepEqual(confirmed.calls, ["refresh", "remove"]);
+    // Remove gets the copy that the owner confirmed, and acts on nothing else.
+    assert.deepEqual(confirmed.calls, ["refresh", "remove abc"]);
 });
 
 test("Remove on a copy the app did not make asks nothing: the extension refuses it, and the card says why", async () => {
