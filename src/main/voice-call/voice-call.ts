@@ -573,8 +573,17 @@ export function setUpVoiceCall(host: VoiceCallHost) {
 
                 const there = kindOf(join(root, name));
 
-                // The old module goes back only after its helpers did: never a module without the files it needs.
-                if ((there !== undefined && !published(name)) || (name === MODULE && kindOf(join(aside, FOLDER)) !== undefined)) {
+                // The old module goes back only after its helpers did: never a module without the files it needs. The
+                // update's own new module goes too, so no module stays beside helpers that are not its own.
+                if (name === MODULE && kindOf(join(aside, FOLDER)) !== undefined) {
+                    if (there !== undefined && published(MODULE)) {
+                        await rm(join(root, MODULE), { force: true });
+                    }
+
+                    continue;
+                }
+
+                if (there !== undefined && !published(name)) {
                     continue;
                 }
 

@@ -698,6 +698,36 @@ test("an update cut off before it recorded the helper folder keeps the old modul
     assert.equal(voice.state().present, "desktop");
 });
 
+test("an update cut off after its new module went in, with helpers edited since, takes the new module out", async () => {
+    const w = world(V1.pin, V1.content);
+
+    await setUpVoiceCall(w.host).install();
+
+    const aside = join(realpathSync(w.extensions), "_voice-call.previous-x");
+
+    // The update put in all of the new copy; then a helper changed, so recovery cannot take the folder back.
+    mkdirSync(aside);
+    renameSync(join(w.extensions, MODULE), join(aside, MODULE));
+    renameSync(join(w.extensions, FOLDER), join(aside, FOLDER));
+    mkdirSync(join(w.extensions, FOLDER));
+
+    for (const [name, text] of V2.content) {
+        mkdirSync(dirname(join(w.extensions, ...name.split("/"))), { recursive: true });
+        writeFileSync(join(w.extensions, ...name.split("/")), text);
+    }
+
+    writeFileSync(join(w.extensions, FOLDER, "index.js"), "changed\n");
+    setRecord(w, { current: installOf(V1.pin), pending: { action: "update", aside, next: installOf(V2.pin), placed: true, published: true, folder: true } });
+
+    const voice = setUpVoiceCall({ ...w.host, pin: V2.pin });
+
+    await voice.refresh();
+    assert.equal(existsSync(join(w.extensions, MODULE)), false);
+    assert.equal(readFileSync(join(w.extensions, FOLDER, "index.js"), "utf8"), "changed\n");
+    assert.deepEqual(tree(aside), expected(V1.content));
+    assert.equal(voice.state().unfinished, aside);
+});
+
 test("recovery keeps the record of a first download whose helper folder holds a changed file", async () => {
     const w = world(V1.pin, V1.content);
 
