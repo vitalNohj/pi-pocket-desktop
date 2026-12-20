@@ -111,7 +111,7 @@ test("Download installs; Show folder shows the module; the source link is built 
     await vc.run("install");
     await vc.run("show-folder");
     await vc.run("open-page");
-    assert.deepEqual(vc.calls, ["install", "show /data/extensions/voice-call.ts", "open https://github.com/vitalNohj/pi-pocket-voice-call/tree/abc"]);
+    assert.deepEqual(vc.calls, ["install", `show ${join("/data/extensions", "voice-call.ts")}`, "open https://github.com/vitalNohj/pi-pocket-voice-call/tree/abc"]);
     assert.equal(vc.dialogs.length, 0);
 });
 

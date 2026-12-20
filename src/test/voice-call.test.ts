@@ -624,7 +624,8 @@ test("a refresh while an action runs waits for it: recovery never takes the fold
     assert.equal(voice.state().present, "desktop");
 });
 
-test("the remote command downloads, checks every SHA-256, and refuses an existing Voice Call", () => {
+// The command is for Linux and macOS servers; on Windows the card points to the source instead.
+test("the remote command downloads, checks every SHA-256, and refuses an existing Voice Call", { skip: process.platform === "win32" && "the command is for Linux and macOS" }, () => {
     const { pin, content } = V1;
     const root = mkdtempSync(join(tmpdir(), "vc-remote-"));
     const home = join(root, "home");
@@ -666,7 +667,9 @@ test("the remote command downloads, checks every SHA-256, and refuses an existin
     // A module name that turns into a folder at the last moment: link fails, and nothing goes inside it.
     rmSync(join(home, ".pi-pocket", "extensions"), { recursive: true });
     mkdirSync(join(home, ".pi-pocket", "extensions"));
-    writeFileSync(join(bin, "link"), `#!/bin/sh\nmkdir "$2"\nexec /usr/bin/link "$@"\n`, { mode: 0o755 });
+    const link = execFileSync("sh", ["-c", "command -v link"], { encoding: "utf8" }).trim();
+
+    writeFileSync(join(bin, "link"), `#!/bin/sh\nmkdir "$2"\nexec "${link}" "$@"\n`, { mode: 0o755 });
     assert.throws(run);
     assert.deepEqual(readdirSync(join(home, ".pi-pocket", "extensions")), [MODULE]);
     assert.deepEqual(readdirSync(join(home, ".pi-pocket", "extensions", MODULE)), []);
