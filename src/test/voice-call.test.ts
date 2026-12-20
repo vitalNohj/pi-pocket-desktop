@@ -668,6 +668,36 @@ test("an update cut off before it made the helper folder never deletes one found
     assert.equal(voice.state().unfinished, realpathSync(w.extensions));
 });
 
+test("an update cut off before it recorded the helper folder keeps the old module aside with its helpers", async () => {
+    const w = world(V1.pin, V1.content);
+
+    await setUpVoiceCall(w.host).install();
+
+    const aside = join(realpathSync(w.extensions), "_voice-call.previous-x");
+
+    // The old copy went aside, and a helper folder (not recorded as the app's) took the name.
+    mkdirSync(aside);
+    renameSync(join(w.extensions, MODULE), join(aside, MODULE));
+    renameSync(join(w.extensions, FOLDER), join(aside, FOLDER));
+    mkdirSync(join(w.extensions, FOLDER));
+    setRecord(w, { current: installOf(V1.pin), pending: { action: "update", aside, next: installOf(V2.pin), placed: true, published: true } });
+
+    const voice = setUpVoiceCall({ ...w.host, pin: V2.pin });
+
+    await voice.refresh();
+    // No module goes back without its helpers: Pi Pocket loads nothing, and the card shows where the old copy waits.
+    assert.equal(existsSync(join(w.extensions, MODULE)), false);
+    assert.deepEqual(tree(aside), expected(V1.content));
+    assert.notEqual(readEntry(w)?.pending, undefined);
+    assert.equal(voice.state().unfinished, aside);
+
+    // Once the name is free, the next look puts the whole old copy back.
+    rmSync(join(w.extensions, FOLDER), { recursive: true });
+    await voice.refresh();
+    assert.deepEqual(tree(w.extensions), expected(V1.content));
+    assert.equal(voice.state().present, "desktop");
+});
+
 test("recovery keeps the record of a first download whose helper folder holds a changed file", async () => {
     const w = world(V1.pin, V1.content);
 

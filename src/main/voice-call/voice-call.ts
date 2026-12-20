@@ -573,7 +573,8 @@ export function setUpVoiceCall(host: VoiceCallHost) {
 
                 const there = kindOf(join(root, name));
 
-                if (there !== undefined && !published(name)) {
+                // The old module goes back only after its helpers did: never a module without the files it needs.
+                if ((there !== undefined && !published(name)) || (name === MODULE && kindOf(join(aside, FOLDER)) !== undefined)) {
                     continue;
                 }
 
