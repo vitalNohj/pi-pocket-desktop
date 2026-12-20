@@ -13,6 +13,7 @@ import type {
   RunnerState,
   Settings,
   Side,
+  VoiceCallAction,
 } from "../../shared/types";
 
 declare global {
@@ -851,6 +852,7 @@ function render(next: ConfigState): void {
   renderRecent(next);
   renderAnywhere(next);
   renderBillionContext(next);
+  renderVoiceCall(next);
   renderRunner(next);
   element("app-version").textContent = next.appVersion;
   renderUpdate(next);
@@ -1901,6 +1903,124 @@ for (const [id, action] of [
 element("bc-page").addEventListener("click", (event) => {
   event.preventDefault();
   billionContextAction("open-page");
+});
+
+// ——— Voice Call ———
+
+function voiceCallAction(action: VoiceCallAction): void {
+  gui.voiceCall(action).catch(() => {
+    // The error shows in the card, through the state.
+  });
+}
+
+function renderVoiceCall(next: ConfigState): void {
+  const extension = next.voiceCall;
+  // The side chosen in Settings, as the rest of Server shows: not the server the window uses now.
+  const remote = next.viewing === "remote";
+  const running = extension.server === "running";
+  const busy = extension.busy !== undefined;
+  const message = element("vc-message");
+  const pin = extension.pin;
+  const shown = (id: string, visible: boolean): void => {
+    const button = element<HTMLButtonElement>(id);
+
+    button.hidden = !visible;
+    button.disabled = busy;
+  };
+
+  element("vc-local").hidden = remote;
+  element("vc-remote").hidden = !remote;
+  element("vc-command").textContent = extension.command;
+  element("vc-min").textContent = pin.minPocket;
+  element("vc-folder").textContent = extension.folder;
+  element("vc-pin").textContent =
+    `${pin.repo} at ${pin.commit.slice(0, 12)} · ${String(pin.files)} files, ${String(Math.ceil(pin.bytes / 1024))} KB, SHA-256 checked · needs Pi Pocket ${pin.minPocket} or later`;
+  message.hidden = extension.message === undefined;
+  message.textContent = extension.message ?? "";
+
+  let status: string;
+  let detail: string;
+
+  if (extension.present === "gallery") {
+    status = "Installed from the extension gallery";
+    detail =
+      "The app leaves that copy as it is. Manage it in Pi Pocket, Menu → Extensions.";
+  } else if (extension.present === "other") {
+    status = "Installed outside this app";
+    detail = extension.edited
+      ? "Its files changed since this app downloaded them, so the app does not replace or remove them. Manage them in Menu → Extensions."
+      : `The extensions folder has ${extension.taken ?? "voice-call"} already. The app does not replace it. Manage it in Menu → Extensions.`;
+  } else if (extension.present === "desktop") {
+    status =
+      extension.error !== undefined
+        ? "Downloaded · failed to load"
+        : extension.enabled === true
+          ? "Downloaded · on"
+          : extension.enabled === false
+            ? "Downloaded · off"
+            : "Downloaded";
+    detail =
+      extension.error ??
+      (extension.updateAvailable
+        ? "A newer pinned package is available."
+        : extension.enabled === true
+          ? "Open a session and tap the phone button by the message box."
+          : extension.enabled === false
+            ? "Turn it on in Pi Pocket, Menu → Extensions."
+            : "Start Pi Pocket to turn it on or off.");
+  } else {
+    status = "Not installed";
+    detail =
+      extension.server === "remote"
+        ? "Download works only while the app uses the server on this computer. Use it on Home first."
+        : extension.server === "absent"
+        ? "First, install Pi Pocket under This computer on Home."
+        : extension.server === "stopped"
+          ? "Start Pi Pocket before downloading Voice Call."
+          : extension.tooOld === true
+            ? `Voice Call needs Pi Pocket ${pin.minPocket} or later. Update Pi Pocket on this computer first.`
+            : "Download the pinned package. It arrives off.";
+  }
+
+  if (extension.unfinished !== undefined) {
+    status = "An earlier step did not end";
+    detail = `The app could not put Voice Call's files back, because a name is taken by a file it did not make. It keeps the old copy in ${extension.unfinished}. Move or remove the file in the way, then open Settings again.`;
+  }
+
+  element("vc-status").textContent = extension.busy ?? status;
+  element("vc-detail").textContent = detail;
+  element("vc-install").textContent =
+    extension.present === "desktop" ? "Update" : "Download";
+  shown(
+    "vc-install",
+    running &&
+      extension.tooOld !== true &&
+      extension.unfinished === undefined &&
+      (extension.present === "none" ||
+        (extension.present === "desktop" && extension.updateAvailable)),
+  );
+  shown(
+    "vc-remove",
+    extension.unfinished === undefined &&
+      extension.present === "desktop" &&
+      (running || extension.server === "stopped"),
+  );
+  element("vc-next").hidden = !(
+    extension.present === "desktop" && extension.enabled !== true
+  );
+}
+
+for (const [id, action] of [
+  ["vc-install", "install"],
+  ["vc-remove", "remove"],
+  ["vc-show-folder", "show-folder"],
+] as const) {
+  element(id).addEventListener("click", () => voiceCallAction(action));
+}
+
+element("vc-page").addEventListener("click", (event) => {
+  event.preventDefault();
+  voiceCallAction("open-page");
 });
 
 // ——— Runner ———

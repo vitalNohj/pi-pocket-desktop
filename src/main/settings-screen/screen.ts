@@ -56,6 +56,7 @@ export function configState(): ConfigState {
         anywhere: state.anywhere?.state() ?? { status: "off", copyOnly: false },
         dictationKeyLabel: dictationKeyLabel(state.settings.dictation.key),
         billionContext: state.billionContext!.state(),
+        voiceCall: state.voiceCall!.state(),
         runner: { ...state.runner!.state(), ...(currentOrigin() === "null" ? {} : { suggestedServer: currentOrigin() }) },
     };
 }

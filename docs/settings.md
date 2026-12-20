@@ -24,7 +24,7 @@ short description. Ports, timeouts, and limits are in closed **Advanced** sectio
 | **Dictation**     | Speech models, the dictation key, words as you speak, custom words, recent dictations, and Dictate anywhere. See [dictation.md](dictation.md).                                                                                     |
 | **Updates**       | Desktop app updates, checked at startup and each time Settings opens.                                                                                                                                                              |
 | **Runner**        | Let your server use this computer's files and commands. See [runner.md](runner.md).                                                                                                                                                |
-| **Server**        | Only the side chosen on Home. **This computer**: session folder, who can connect, and server updates. **Another server**: connect at startup, other allowed addresses, and check and retry limits. **Extensions**: Billion context, on both. |
+| **Server**        | Only the side chosen on Home. **This computer**: session folder, who can connect, and server updates. **Another server**: connect at startup, other allowed addresses, and check and retry limits. **Extensions**: Billion context and Voice Call, on both. |
 
 The two choices on Home, **This computer** and **Another server**, only show that side, with a status for each. A click
 on a choice does not connect, disconnect, start, or stop anything. The window changes servers only when you click
