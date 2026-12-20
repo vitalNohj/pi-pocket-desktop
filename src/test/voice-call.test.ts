@@ -726,6 +726,12 @@ test("an update cut off after its new module went in, with helpers edited since,
     assert.equal(readFileSync(join(w.extensions, FOLDER, "index.js"), "utf8"), "changed\n");
     assert.deepEqual(tree(aside), expected(V1.content));
     assert.equal(voice.state().unfinished, aside);
+
+    // The owner puts the same new module back: a later look leaves it, since the app took its own out already.
+    writeFileSync(join(w.extensions, MODULE), V2.content.get(MODULE)!);
+    await voice.refresh();
+    assert.equal(readFileSync(join(w.extensions, MODULE), "utf8"), V2.content.get(MODULE));
+    assert.deepEqual(tree(aside), expected(V1.content));
 });
 
 test("recovery keeps the record of a first download whose helper folder holds a changed file", async () => {

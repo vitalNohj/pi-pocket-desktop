@@ -179,6 +179,8 @@ interface Pending {
     published?: boolean;
     /** The action made the helper folder itself (recorded only once `mkdir` made it): only then may recovery delete it. */
     folder?: boolean;
+    /** Recovery took the update's new module out again: a module found there later is not the action's. */
+    withdrawn?: boolean;
 }
 
 /** What the app has in one data folder: its copy, and the action under way there. */
@@ -484,6 +486,7 @@ export function setUpVoiceCall(host: VoiceCallHost) {
         const published = (name: string): boolean =>
             pending.published === true &&
             (name !== FOLDER || pending.folder === true) &&
+            (name !== MODULE || pending.withdrawn !== true) &&
             next !== undefined &&
             kindOf(join(root, GALLERY_SIDECAR)) === undefined &&
             partWithin(root, name, next);
@@ -577,6 +580,8 @@ export function setUpVoiceCall(host: VoiceCallHost) {
                 // update's own new module goes too, so no module stays beside helpers that are not its own.
                 if (name === MODULE && kindOf(join(aside, FOLDER)) !== undefined) {
                     if (there !== undefined && published(MODULE)) {
+                        // Recorded first: if the owner puts a module back later, even the same one, it stays.
+                        await saveEntry(t, { ...entry, pending: { ...pending, withdrawn: true } });
                         await rm(join(root, MODULE), { force: true });
                     }
 
