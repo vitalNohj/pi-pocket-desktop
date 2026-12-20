@@ -44,6 +44,7 @@ export const TAKEN = [MODULE, `${NAME}.js`, `${NAME}.mjs`, FOLDER, GALLERY_SIDEC
 /** The app's own folders in the drop-in folder while it works. The loader skips names that start with "_". */
 const STAGE_PREFIX = `_${NAME}.download-`;
 const ASIDE_PREFIX = `_${NAME}.previous-`;
+const WITHDRAW_PREFIX = `_${NAME}.withdrawn-`;
 
 /** The same package as the gallery entry `entries/voice-call.json` of vitalNohj/pi-pocket-extensions. */
 export const VOICE_CALL_PIN: VoiceCallPin = {
@@ -179,6 +180,8 @@ interface Pending {
     published?: boolean;
     /** The action made the helper folder itself (recorded only once `mkdir` made it): only then may recovery delete it. */
     folder?: boolean;
+    /** The folder that a rollback moves the update's new module into, to check it there before it deletes it. */
+    withdraw?: string;
     /** Recovery took the update's new module out again: a module found there later is not the action's. */
     withdrawn?: boolean;
 }
@@ -476,6 +479,27 @@ export function setUpVoiceCall(host: VoiceCallHost) {
             await removeFolder(pending.stage);
         }
 
+        /** The update's new module is out for good: a module found under its name later is not the action's. */
+        let withdrawn = pending.withdrawn === true;
+
+        // A module that a rollback moved out and did not check yet: the update's own is gone for good, else it goes back.
+        if (recorded(t, pending.withdraw, WITHDRAW_PREFIX) && kindOf(pending.withdraw) === "folder") {
+            const moved = join(pending.withdraw, MODULE);
+
+            if (kindOf(moved) !== undefined && !withdrawn && pending.next !== undefined) {
+                if (partIs(pending.withdraw, MODULE, pending.next)) {
+                    await saveEntry(t, { ...entry, pending: { ...pending, withdrawn: true } });
+                    withdrawn = true;
+                } else if (kindOf(join(root, MODULE)) === undefined) {
+                    await rename(moved, join(root, MODULE));
+                } else {
+                    return;
+                }
+            }
+
+            await removeFolder(pending.withdraw);
+        }
+
         const aside = recorded(t, pending.aside, ASIDE_PREFIX) ? pending.aside : undefined;
         const next = pending.next;
         const old = entry.current;
@@ -486,7 +510,7 @@ export function setUpVoiceCall(host: VoiceCallHost) {
         const published = (name: string): boolean =>
             pending.published === true &&
             (name !== FOLDER || pending.folder === true) &&
-            (name !== MODULE || pending.withdrawn !== true) &&
+            (name !== MODULE || !withdrawn) &&
             next !== undefined &&
             kindOf(join(root, GALLERY_SIDECAR)) === undefined &&
             partWithin(root, name, next);
@@ -580,9 +604,28 @@ export function setUpVoiceCall(host: VoiceCallHost) {
                 // update's own new module goes too, so no module stays beside helpers that are not its own.
                 if (name === MODULE && kindOf(join(aside, FOLDER)) !== undefined) {
                     if (there !== undefined && published(MODULE)) {
-                        // Recorded first: if the owner puts a module back later, even the same one, it stays.
-                        await saveEntry(t, { ...entry, pending: { ...pending, withdrawn: true } });
-                        await rm(join(root, MODULE), { force: true });
+                        // Moved, not deleted: the rename takes the exact file into a folder of the app's, recorded
+                        // first, and it is checked there. A file that is not the update's goes back.
+                        const withdraw = ownFolder(root, WITHDRAW_PREFIX);
+
+                        await saveEntry(t, { ...entry, pending: { ...pending, withdraw } });
+                        await mkdir(withdraw);
+                        await rename(join(root, MODULE), join(withdraw, MODULE));
+
+                        if (!partIs(withdraw, MODULE, next!)) {
+                            if (kindOf(join(root, MODULE)) !== undefined) {
+                                return;
+                            }
+
+                            await rename(join(withdraw, MODULE), join(root, MODULE));
+                            await removeFolder(withdraw);
+                            continue;
+                        }
+
+                        // Then recorded: if the owner puts a module back later, even the same one, it stays.
+                        await saveEntry(t, { ...entry, pending: { ...pending, withdraw, withdrawn: true } });
+                        withdrawn = true;
+                        await removeFolder(withdraw);
                     }
 
                     continue;

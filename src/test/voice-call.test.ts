@@ -734,6 +734,40 @@ test("an update cut off after its new module went in, with helpers edited since,
     assert.deepEqual(tree(aside), expected(V1.content));
 });
 
+test("a rollback cut off after it moved a module out checks it then: the update's goes, any other goes back", async () => {
+    for (const [text, kept] of [[V2.content.get(MODULE)!, false], ["mine\n", true]] as const) {
+        const w = world(V1.pin, V1.content);
+
+        await setUpVoiceCall(w.host).install();
+
+        const root = realpathSync(w.extensions);
+        const aside = join(root, "_voice-call.previous-x");
+        const withdraw = join(root, "_voice-call.withdrawn-x");
+
+        mkdirSync(aside);
+        renameSync(join(w.extensions, MODULE), join(aside, MODULE));
+        renameSync(join(w.extensions, FOLDER), join(aside, FOLDER));
+        mkdirSync(join(w.extensions, FOLDER));
+        writeFileSync(join(w.extensions, FOLDER, "index.js"), "changed\n");
+        mkdirSync(withdraw);
+        writeFileSync(join(withdraw, MODULE), text);
+        setRecord(w, { current: installOf(V1.pin), pending: { action: "update", aside, withdraw, next: installOf(V2.pin), placed: true, published: true, folder: true } });
+
+        const voice = setUpVoiceCall({ ...w.host, pin: V2.pin });
+
+        await voice.refresh();
+        assert.equal(existsSync(withdraw), false);
+        assert.equal(existsSync(join(w.extensions, MODULE)), kept);
+        assert.deepEqual(tree(aside), expected(V1.content));
+
+        if (kept) {
+            assert.equal(readFileSync(join(w.extensions, MODULE), "utf8"), "mine\n");
+        } else {
+            assert.equal((readEntry(w)?.pending as { withdrawn?: boolean }).withdrawn, true);
+        }
+    }
+});
+
 test("recovery keeps the record of a first download whose helper folder holds a changed file", async () => {
     const w = world(V1.pin, V1.content);
 
