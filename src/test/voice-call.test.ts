@@ -768,6 +768,41 @@ test("a rollback cut off after it moved a module out checks it then: the update'
     }
 });
 
+test("a rollback never puts a module back over a taken name, nor deletes other files in its withdraw folder", async () => {
+    const w = world(V1.pin, V1.content);
+
+    await setUpVoiceCall(w.host).install();
+
+    const root = realpathSync(w.extensions);
+    const aside = join(root, "_voice-call.previous-x");
+    const withdraw = join(root, "_voice-call.withdrawn-x");
+
+    mkdirSync(aside);
+    renameSync(join(w.extensions, MODULE), join(aside, MODULE));
+    renameSync(join(w.extensions, FOLDER), join(aside, FOLDER));
+    mkdirSync(join(w.extensions, FOLDER));
+    writeFileSync(join(w.extensions, FOLDER, "index.js"), "changed\n");
+    mkdirSync(withdraw);
+    writeFileSync(join(withdraw, MODULE), "mine\n");
+    writeFileSync(join(w.extensions, MODULE), "theirs\n");
+    setRecord(w, { current: installOf(V1.pin), pending: { action: "update", aside, withdraw, next: installOf(V2.pin), placed: true, published: true, folder: true } });
+
+    const voice = setUpVoiceCall({ ...w.host, pin: V2.pin });
+
+    // The name is taken: both modules stay, and so does the record.
+    await voice.refresh();
+    assert.equal(readFileSync(join(w.extensions, MODULE), "utf8"), "theirs\n");
+    assert.equal(readFileSync(join(withdraw, MODULE), "utf8"), "mine\n");
+    assert.notEqual(readEntry(w)?.pending, undefined);
+
+    // Once the name is free, the moved module goes back; a file someone added to the folder stays.
+    rmSync(join(w.extensions, MODULE));
+    writeFileSync(join(withdraw, "note.txt"), "keep\n");
+    await voice.refresh();
+    assert.equal(readFileSync(join(w.extensions, MODULE), "utf8"), "mine\n");
+    assert.deepEqual(readdirSync(withdraw), ["note.txt"]);
+});
+
 test("recovery keeps the record of a first download whose helper folder holds a changed file", async () => {
     const w = world(V1.pin, V1.content);
 

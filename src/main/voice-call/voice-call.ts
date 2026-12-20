@@ -9,7 +9,7 @@
  */
 import { createHash, randomBytes } from "node:crypto";
 import { lstatSync, readFileSync, readdirSync, realpathSync } from "node:fs";
-import { mkdir, rename, rm, writeFile } from "node:fs/promises";
+import { link, mkdir, rename, rm, rmdir, unlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { Settings, VoiceCallState } from "../../shared/types";
 import { compareVersions } from "../local-server/local-versions";
@@ -449,6 +449,28 @@ export function setUpVoiceCall(host: VoiceCallHost) {
     const recorded = (t: Target, path: string | undefined, prefix: string): path is string =>
         path !== undefined && dirname(path) === t.root && path.slice(t.root.length + 1).startsWith(prefix);
 
+    /** Puts a file back under `to` only while that name is free: `link` fails on a taken name, and replaces nothing. */
+    const putBack = async (from: string, to: string): Promise<boolean> => {
+        try {
+            await link(from, to);
+        } catch {
+            return false;
+        }
+
+        await unlink(from);
+
+        return true;
+    };
+
+    /** Ends a withdraw folder: only the update's module, checked again there now, then the folder if nothing else is in it. */
+    const endWithdraw = async (dir: string, next: Install | undefined): Promise<void> => {
+        if (next !== undefined && partIs(dir, MODULE, next)) {
+            await rm(join(dir, MODULE), { force: true });
+        }
+
+        await rmdir(dir).catch(() => {});
+    };
+
     const removeFolder = async (path: string): Promise<void> => {
         if (kindOf(path) === "folder") {
             await rm(path, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
@@ -490,14 +512,12 @@ export function setUpVoiceCall(host: VoiceCallHost) {
                 if (partIs(pending.withdraw, MODULE, pending.next)) {
                     await saveEntry(t, { ...entry, pending: { ...pending, withdrawn: true } });
                     withdrawn = true;
-                } else if (kindOf(join(root, MODULE)) === undefined) {
-                    await rename(moved, join(root, MODULE));
-                } else {
+                } else if (!(await putBack(moved, join(root, MODULE)))) {
                     return;
                 }
             }
 
-            await removeFolder(pending.withdraw);
+            await endWithdraw(pending.withdraw, pending.next);
         }
 
         const aside = recorded(t, pending.aside, ASIDE_PREFIX) ? pending.aside : undefined;
@@ -613,19 +633,19 @@ export function setUpVoiceCall(host: VoiceCallHost) {
                         await rename(join(root, MODULE), join(withdraw, MODULE));
 
                         if (!partIs(withdraw, MODULE, next!)) {
-                            if (kindOf(join(root, MODULE)) !== undefined) {
+                            // Not the update's: back under its name, unless a module took the name meanwhile.
+                            if (!(await putBack(join(withdraw, MODULE), join(root, MODULE)))) {
                                 return;
                             }
 
-                            await rename(join(withdraw, MODULE), join(root, MODULE));
-                            await removeFolder(withdraw);
+                            await endWithdraw(withdraw, undefined);
                             continue;
                         }
 
                         // Then recorded: if the owner puts a module back later, even the same one, it stays.
                         await saveEntry(t, { ...entry, pending: { ...pending, withdraw, withdrawn: true } });
                         withdrawn = true;
-                        await removeFolder(withdraw);
+                        await endWithdraw(withdraw, next);
                     }
 
                     continue;
